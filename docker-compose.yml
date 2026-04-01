@@ -1,0 +1,35 @@
+services:
+  agent:
+    build:
+      context: .
+      dockerfile: agent/Dockerfile
+    image: nebula-agent:go1.22
+    container_name: nebula-agent
+    volumes:
+      - /dev/shm:/dev/shm
+
+  probe-php82:
+    build:
+      context: .
+      dockerfile: probe/Dockerfile
+      args:
+        PHP_VERSION: 8.2-cli
+    image: nebula-probe:php82
+    container_name: nebula-probe-php82
+    command: ["bash", "-lc", "mkdir -p /artifacts && cp modules/nebula.so /artifacts/nebula-php82.so && ls -lh /artifacts"]
+    volumes:
+      - ./dist:/artifacts
+    profiles: ["php82"]
+
+  probe-php83:
+    build:
+      context: .
+      dockerfile: probe/Dockerfile
+      args:
+        PHP_VERSION: 8.3-cli
+    image: nebula-probe:php83
+    container_name: nebula-probe-php83
+    command: ["bash", "-lc", "mkdir -p /artifacts && cp modules/nebula.so /artifacts/nebula-php83.so && ls -lh /artifacts"]
+    volumes:
+      - ./dist:/artifacts
+    profiles: ["php83"]
