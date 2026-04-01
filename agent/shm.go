@@ -6,8 +6,13 @@ import (
 )
 
 func OpenSharedMemory(path string, size int) ([]byte, error) {
-    fd, err := os.OpenFile(path, os.O_RDWR, 0600)
+    fd, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0600)
     if err != nil {
+        return nil, err
+    }
+    defer fd.Close()
+
+    if err := fd.Truncate(int64(size)); err != nil {
         return nil, err
     }
 

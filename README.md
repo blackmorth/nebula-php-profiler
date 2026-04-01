@@ -41,6 +41,34 @@ cd agent
 go run main.go
 ```
 
+### Smoke test PHP (local)
+
+Le sampler utilise `ITIMER_PROF` (temps **CPU**). Un script basé uniquement sur `usleep()` peut produire peu ou pas d'événements.
+
+1) Build de l'extension (exemple local) :
+```bash
+cd probe
+phpize
+./configure --enable-nebula
+make -j
+```
+
+2) Dans un terminal, lancer l'agent :
+```bash
+cd agent
+go run .
+```
+
+3) Dans un autre terminal, lancer un script PHP avec l'extension chargée :
+```bash
+php -d extension=/workspace/nebula/probe/modules/nebula.so -r '
+function hot() { for ($i = 0; $i < 5000000; $i++) { sqrt($i); } }
+hot();
+'
+```
+
+Tu dois voir l'agent imprimer des lignes `ts=... hash=0x...` puis un compteur `Read N events last second`.
+
 ### UI
 Ouvrir `ui/index.html` dans un navigateur.
 
