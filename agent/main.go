@@ -16,17 +16,26 @@ func main() {
     }
 
     ring := NewRing(mem)
+    agg := NewAggregator()
 
-    ticker := time.NewTicker(1 * time.Second)
-    defer ticker.Stop()
+    exportTicker := time.NewTicker(5 * time.Second)
+    readTicker := time.NewTicker(1 * time.Second)
+
+    defer exportTicker.Stop()
+    defer readTicker.Stop()
 
     count := 0
 
     for {
         select {
-        case <-ticker.C:
+        case <-readTicker.C:
             fmt.Printf("Read %d events last second\n", count)
             count = 0
+
+        case <-exportTicker.C:
+            snapshot := agg.Snapshot()
+            WriteFlamegraph("out.txt", snapshot)
+            fmt.Printf("Exported flamegraph with %d stacks\n", len(snapshot))
 
         default:
             ev, ok := ring.ReadEvent()
@@ -36,7 +45,7 @@ func main() {
             }
 
             count++
-            fmt.Printf("ts=%d hash=0x%x\n", ev.Ts, ev.StackHash)
+            agg.Add(ev)
         }
     }
 }
