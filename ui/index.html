@@ -2,10 +2,59 @@
 <html>
 <head>
     <meta charset="utf-8">
-    <title>Nebula UI</title>
+    <title>Nebula Flat Flamegraph</title>
+    <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+    <style>
+        body { font-family: sans-serif; margin: 20px; }
+        #chart { border: 1px solid #ccc; }
+        .bar text { fill: #000; font-size: 12px; }
+    </style>
 </head>
 <body>
-    <h1>Nebula Profiler</h1>
-    <p>UI minimaliste — flamegraph bientôt ici.</p>
+
+<h1>Nebula Flat Flamegraph</h1>
+<button onclick="loadProfile()">Load Profile</button>
+<svg id="chart" width="1200" height="300"></svg>
+
+<script>
+    async function loadProfile() {
+        const data = await fetch("http://localhost:8082/profile").then(r => r.json());
+        drawFlatFlamegraph(data.samples);
+    }
+
+    function drawFlatFlamegraph(samples) {
+        const svg = d3.select("#chart");
+        svg.selectAll("*").remove();
+
+        const entries = Object.entries(samples).map(([name, value]) => ({ name, value }));
+        const total = d3.sum(entries, d => d.value);
+
+        let x = 0;
+        const height = 40;
+
+        entries.forEach((d, i) => {
+            const width = (d.value / total) * 1200;
+
+            const g = svg.append("g")
+                .attr("class", "bar")
+                .attr("transform", `translate(${x}, ${i * height})`);
+
+            g.append("rect")
+                .attr("width", width)
+                .attr("height", height - 5)
+                .attr("fill", d3.schemeCategory10[i % 10]);
+
+            g.append("text")
+                .attr("x", 5)
+                .attr("y", 20)
+                .text(`${d.name} (${d.value})`);
+
+            x += 0; // pas de décalage horizontal, c’est un flamegraph plat vertical
+        });
+
+        svg.attr("height", entries.length * height);
+    }
+</script>
+
 </body>
 </html>

@@ -6,10 +6,10 @@ services:
     build:
       context: .
       dockerfile: agent/Dockerfile
-    image: nebula-agent:go1.22
-    container_name: nebula-agent
     ipc: host
     restart: unless-stopped
+    ports:
+      - "8082:8082"
     networks:
       - nebula-net
 
@@ -22,8 +22,8 @@ services:
       dockerfile: probe/Dockerfile
       args:
         PHP_VERSION: 8.2-cli
-    image: nebula-probe:php82
-    container_name: nebula-probe-php82
+    environment:
+      - PROFILE_NAME=php82
     volumes:
       - ./dist:/artifacts
 
@@ -33,8 +33,8 @@ services:
       dockerfile: probe/Dockerfile
       args:
         PHP_VERSION: 8.3-cli
-    image: nebula-probe:php83
-    container_name: nebula-probe-php83
+    environment:
+      - PROFILE_NAME=php82
     volumes:
       - ./dist:/artifacts
 
@@ -62,8 +62,10 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile
       - ./app:/var/www/html
+      - ./ui:/usr/share/caddy
     ports:
-      - "8080:80"
+      - "8080:8080"
+      - "8081:8081"
     depends_on:
       - php
     networks:

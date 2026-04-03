@@ -1,5 +1,10 @@
-:80 {
+:8080 {
     root * /var/www/html
     php_fastcgi php:9000
+    file_server
+}
+
+:8081 {
+    root * /usr/share/caddy
     file_server
 }

@@ -1,51 +1,53 @@
 package main
 
 import (
-    "fmt"
-    "time"
+	"fmt"
+	"time"
 )
 
 func main() {
-    fmt.Println("Nebula agent starting...")
+	fmt.Println("Nebula agent starting...")
 
-    size := HeaderSize + Capacity*EventSize
+	size := HeaderSize + Capacity*EventSize
 
-    mem, err := OpenSharedMemory("/dev/shm/nebula_shm", size)
-    if err != nil {
-        panic(err)
-    }
+	mem, err := OpenSharedMemory("/dev/shm/nebula_shm", size)
+	if err != nil {
+		panic(err)
+	}
 
-    ring := NewRing(mem)
-    agg := NewAggregator()
+	ring := NewRing(mem)
+	agg := NewAggregator()
 
-    exportTicker := time.NewTicker(5 * time.Second)
-    readTicker := time.NewTicker(1 * time.Second)
+	StartAPI(agg) // NEW — démarre l’API /profile sans bloquer
 
-    defer exportTicker.Stop()
-    defer readTicker.Stop()
+	exportTicker := time.NewTicker(5 * time.Second)
+	readTicker := time.NewTicker(1 * time.Second)
 
-    count := 0
+	defer exportTicker.Stop()
+	defer readTicker.Stop()
 
-    for {
-        select {
-        case <-readTicker.C:
-            fmt.Printf("Read %d events last second\n", count)
-            count = 0
+	count := 0
 
-        case <-exportTicker.C:
-            snapshot := agg.Snapshot()
-            WriteFlamegraph("out.txt", snapshot)
-            fmt.Printf("Exported flamegraph with %d stacks\n", len(snapshot))
+	for {
+		select {
+		case <-readTicker.C:
+			fmt.Printf("Read %d events last second\n", count)
+			count = 0
 
-        default:
-            ev, ok := ring.ReadEvent()
-            if !ok {
-                time.Sleep(100 * time.Microsecond)
-                continue
-            }
+		case <-exportTicker.C:
+			snapshot := agg.Snapshot()
+			WriteFlamegraph("out.txt", snapshot)
+			fmt.Printf("Exported flamegraph with %d stacks\n", len(snapshot))
 
-            count++
-            agg.Add(ev)
-        }
-    }
+		default:
+			ev, ok := ring.ReadEvent()
+			if !ok {
+				time.Sleep(100 * time.Microsecond)
+				continue
+			}
+
+			count++
+			agg.Add(ev)
+		}
+	}
 }
