@@ -1,13 +1,21 @@
 services:
+  # ---------------------------------------------------------
+  # 1. Nebula Agent (Go)
+  # ---------------------------------------------------------
   agent:
     build:
       context: .
       dockerfile: agent/Dockerfile
     image: nebula-agent:go1.22
     container_name: nebula-agent
-    volumes:
-      - /dev/shm:/dev/shm
+    ipc: host
+    restart: unless-stopped
+    networks:
+      - nebula-net
 
+  # ---------------------------------------------------------
+  # 2. Probe builder PHP 8.2
+  # ---------------------------------------------------------
   probe-php82:
     build:
       context: .
@@ -16,10 +24,8 @@ services:
         PHP_VERSION: 8.2-cli
     image: nebula-probe:php82
     container_name: nebula-probe-php82
-    command: ["bash", "-lc", "mkdir -p /artifacts && cp modules/nebula.so /artifacts/nebula-php82.so && ls -lh /artifacts"]
     volumes:
       - ./dist:/artifacts
-    profiles: ["php82"]
 
   probe-php83:
     build:
@@ -29,7 +35,51 @@ services:
         PHP_VERSION: 8.3-cli
     image: nebula-probe:php83
     container_name: nebula-probe-php83
-    command: ["bash", "-lc", "mkdir -p /artifacts && cp modules/nebula.so /artifacts/nebula-php83.so && ls -lh /artifacts"]
     volumes:
       - ./dist:/artifacts
-    profiles: ["php83"]
+
+  # ---------------------------------------------------------
+  # 4. PHP-FPM runtime (avec Nebula)
+  # ---------------------------------------------------------
+  php:
+    image: php:8.2-fpm
+    container_name: nebula-php
+    ipc: host
+    volumes:
+      - ./dist/nebula-php82.so:/usr/local/lib/php/extensions/no-debug-non-zts-20220829/nebula.so
+      - ./probe/nebula.ini:/usr/local/etc/php/conf.d/nebula.ini
+      - ./app:/var/www/html
+    networks:
+      - nebula-net
+
+  # ---------------------------------------------------------
+  # 5. Caddy (reverse proxy vers PHP-FPM)
+  # ---------------------------------------------------------
+  caddy:
+    image: caddy:2.7
+    container_name: nebula-caddy
+    ipc: host
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - ./app:/var/www/html
+    ports:
+      - "8080:80"
+    depends_on:
+      - php
+    networks:
+      - nebula-net
+
+  # ---------------------------------------------------------
+  # 6. Debug container (pour /dev/shm)
+  # ---------------------------------------------------------
+  debug:
+    image: debian:12-slim
+    container_name: nebula-debug
+    ipc: host
+    command: ["sleep", "infinity"]
+    networks:
+      - nebula-net
+
+networks:
+  nebula-net:
+    driver: bridge

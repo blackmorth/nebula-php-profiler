@@ -1,30 +1,53 @@
 #include "php.h"
 #include "php_nebula.h"
 #include "sampler.h"
+#include "ringbuf.h"
+static void (*orig_execute_ex)(zend_execute_data *execute_data);
+
+static void nebula_execute_ex(zend_execute_data *execute_data)
+{
+    nebula_sample_now(execute_data); // pas de condition, on force
+
+    orig_execute_ex(execute_data);
+}
+
+PHP_MINIT_FUNCTION(nebula)
+{
+    nebula_ring_init();
+
+    orig_execute_ex = zend_execute_ex;
+    zend_execute_ex = nebula_execute_ex;
+
+    return SUCCESS;
+}
+
+PHP_MSHUTDOWN_FUNCTION(nebula)
+{
+    zend_execute_ex = orig_execute_ex;
+    return SUCCESS;
+}
 
 PHP_RINIT_FUNCTION(nebula)
 {
-    nebula_sampler_start();
     return SUCCESS;
 }
 
 PHP_RSHUTDOWN_FUNCTION(nebula)
 {
-    nebula_sampler_stop();
     return SUCCESS;
 }
+
 
 zend_module_entry nebula_module_entry = {
     STANDARD_MODULE_HEADER,
     "nebula",
     NULL,
-    NULL,
-    NULL,
+    PHP_MINIT(nebula),
+    PHP_MSHUTDOWN(nebula),
     PHP_RINIT(nebula),
     PHP_RSHUTDOWN(nebula),
     NULL,
-    NULL,
-    "0.1.0",
+    "0.3.0",
     STANDARD_MODULE_PROPERTIES
 };
 

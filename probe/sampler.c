@@ -1,10 +1,14 @@
 #include "sampler.h"
-#include "ringbuf.h"
 #include "stack.h"
-#include "Zend/zend_execute.h"
-#include <signal.h>
-#include <sys/time.h>
+#include "ringbuf.h"
+#include <pthread.h>
 #include <time.h>
+#include <unistd.h>
+
+_Atomic int nebula_tick = 0;
+
+static pthread_t sampler_thread;
+static int running = 0;
 
 static uint64_t now_ns()
 {
@@ -13,12 +17,22 @@ static uint64_t now_ns()
     return (uint64_t)ts.tv_sec * 1000000000ULL + ts.tv_nsec;
 }
 
-static void nebula_handler(int sig)
+static void *nebula_thread_fn(void *arg)
 {
-    if (!nebula_ring) return;
+    struct timespec ts;
+    ts.tv_sec = 0;
+    ts.tv_nsec = 1 * 1000 * 1000; // 1ms
 
-    zend_execute_data *ex = EG(current_execute_data);
-    if (!ex) return;
+    while (running) {
+        nanosleep(&ts, NULL);
+        atomic_store(&nebula_tick, 1);
+    }
+    return NULL;
+}
+
+void nebula_sample_now(zend_execute_data *ex)
+{
+    if (!ex || !nebula_ring) return;
 
     nebula_event_t ev;
     ev.ts = now_ns();
@@ -29,19 +43,12 @@ static void nebula_handler(int sig)
 
 void nebula_sampler_start()
 {
-    nebula_ring_init();
-
-    struct itimerval t;
-    t.it_interval.tv_sec = 0;
-    t.it_interval.tv_usec = 1000; // 1ms
-    t.it_value = t.it_interval;
-
-    signal(SIGPROF, nebula_handler);
-    setitimer(ITIMER_PROF, &t, NULL);
+    running = 1;
+    pthread_create(&sampler_thread, NULL, nebula_thread_fn, NULL);
 }
 
 void nebula_sampler_stop()
 {
-    struct itimerval t = {0};
-    setitimer(ITIMER_PROF, &t, NULL);
+    running = 0;
+    pthread_join(sampler_thread, NULL);
 }
