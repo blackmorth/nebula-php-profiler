@@ -4,17 +4,91 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
+	"strings"
 )
 
+type ProfileNode struct {
+	Name     string         `json:"name"`
+	ValueNs  uint64         `json:"value_ns"`
+	Children []*ProfileNode `json:"children,omitempty"`
+}
+
+type treeNode struct {
+	node     *ProfileNode
+	children map[string]*treeNode
+}
+
 func BuildFlatFlamegraph(snapshot map[string]uint64) ([]byte, error) {
+	root := buildTree(snapshot)
+
 	out := map[string]interface{}{
 		"type":       "flat",
 		"unit":       "nanoseconds",
 		"samples":    snapshot,
 		"aggregates": snapshot,
+		"tree":       root,
 	}
 
 	return json.Marshal(out)
+}
+
+func buildTree(snapshot map[string]uint64) *ProfileNode {
+	root := &treeNode{
+		node: &ProfileNode{
+			Name:    "root",
+			ValueNs: 0,
+		},
+		children: make(map[string]*treeNode),
+	}
+
+	for stack, value := range snapshot {
+		if stack == "" {
+			continue
+		}
+		parts := strings.Split(stack, "->")
+		cur := root
+		cur.node.ValueNs += value
+
+		for _, part := range parts {
+			child, ok := cur.children[part]
+			if !ok {
+				child = &treeNode{
+					node: &ProfileNode{
+						Name:    part,
+						ValueNs: 0,
+					},
+					children: make(map[string]*treeNode),
+				}
+				cur.children[part] = child
+			}
+			child.node.ValueNs += value
+			cur = child
+		}
+	}
+
+	return finalizeTree(root)
+}
+
+func finalizeTree(n *treeNode) *ProfileNode {
+	out := &ProfileNode{
+		Name:    n.node.Name,
+		ValueNs: n.node.ValueNs,
+	}
+
+	keys := make([]string, 0, len(n.children))
+	for k := range n.children {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		return n.children[keys[i]].node.ValueNs > n.children[keys[j]].node.ValueNs
+	})
+
+	for _, k := range keys {
+		out.Children = append(out.Children, finalizeTree(n.children[k]))
+	}
+
+	return out
 }
 
 func StartAPI(agg *Aggregator) {

@@ -2,7 +2,7 @@
 <html>
 <head>
     <meta charset="utf-8">
-    <title>Nebula Flat Flamegraph</title>
+    <title>Nebula Tree Profile</title>
     <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
     <style>
         body { font-family: sans-serif; margin: 20px; }
@@ -12,13 +12,18 @@
 </head>
 <body>
 
-<h1>Nebula Flat Flamegraph</h1>
+<h1>Nebula Tree Profile</h1>
 <button onclick="loadProfile()">Load Profile</button>
 <svg id="chart" width="1200" height="300"></svg>
 
 <script>
     async function loadProfile() {
         const data = await fetch("http://localhost:8082/profile").then(r => r.json());
+        if (data.tree) {
+            drawTreeProfile(data.tree);
+            return;
+        }
+
         const samples = data.samples ?? data.aggregates ?? {};
         drawFlatFlamegraph(samples);
     }
@@ -54,6 +59,55 @@
         });
 
         svg.attr("height", entries.length * height);
+    }
+
+    function drawTreeProfile(tree) {
+        const svg = d3.select("#chart");
+        svg.selectAll("*").remove();
+
+        const rows = [];
+        const total = tree.value_ns || 1;
+
+        function visit(node, depth, path) {
+            if (node.name !== "root") {
+                rows.push({
+                    depth,
+                    label: `${path}${node.name}`,
+                    value: node.value_ns
+                });
+            }
+
+            (node.children || []).forEach(child => {
+                visit(child, depth + 1, `${path}${node.name === "root" ? "" : node.name + " -> "}`);
+            });
+        }
+
+        visit(tree, -1, "");
+
+        const rowHeight = 24;
+        const barStart = 420;
+        const barWidth = 760;
+
+        rows.forEach((row, i) => {
+            const y = i * rowHeight;
+            const indent = Math.max(0, row.depth) * 14;
+            const w = Math.max(1, (row.value / total) * barWidth);
+
+            svg.append("text")
+                .attr("x", 8 + indent)
+                .attr("y", y + 16)
+                .attr("font-size", 12)
+                .text(`↳ ${row.label} (${(row.value / 1_000_000).toFixed(3)} ms)`);
+
+            svg.append("rect")
+                .attr("x", barStart)
+                .attr("y", y + 4)
+                .attr("width", w)
+                .attr("height", 14)
+                .attr("fill", d3.schemeCategory10[i % 10]);
+        });
+
+        svg.attr("height", Math.max(300, rows.length * rowHeight + 10));
     }
 </script>
 
