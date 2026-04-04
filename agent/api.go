@@ -11,6 +11,7 @@ import (
 type ProfileNode struct {
 	Name     string         `json:"name"`
 	ValueNs  uint64         `json:"value_ns"`
+	SelfNs   uint64         `json:"self_ns"`
 	Children []*ProfileNode `json:"children,omitempty"`
 }
 
@@ -86,6 +87,14 @@ func finalizeTree(n *treeNode) *ProfileNode {
 
 	for _, k := range keys {
 		out.Children = append(out.Children, finalizeTree(n.children[k]))
+	}
+
+	childrenTotal := uint64(0)
+	for _, child := range out.Children {
+		childrenTotal += child.ValueNs
+	}
+	if out.ValueNs > childrenTotal {
+		out.SelfNs = out.ValueNs - childrenTotal
 	}
 
 	return out

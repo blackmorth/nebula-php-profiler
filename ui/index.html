@@ -68,36 +68,40 @@
         const rows = [];
         const total = tree.value_ns || 1;
 
-        function visit(node, depth, path) {
+        function visit(node, depth, caller) {
             if (node.name !== "root") {
+                const topCallee = (node.children && node.children.length > 0) ? node.children[0].name : "∅";
                 rows.push({
                     depth,
-                    label: `${path}${node.name}`,
-                    value: node.value_ns
+                    name: node.name,
+                    caller: caller || "∅",
+                    callee: topCallee,
+                    value: node.value_ns,
+                    self: node.self_ns ?? node.value_ns
                 });
             }
 
             (node.children || []).forEach(child => {
-                visit(child, depth + 1, `${path}${node.name === "root" ? "" : node.name + " -> "}`);
+                visit(child, depth + 1, node.name === "root" ? "∅" : node.name);
             });
         }
 
-        visit(tree, -1, "");
+        visit(tree, 0, "∅");
 
-        const rowHeight = 24;
-        const barStart = 420;
-        const barWidth = 760;
+        const rowHeight = 26;
+        const barStart = 690;
+        const barWidth = 500;
 
         rows.forEach((row, i) => {
             const y = i * rowHeight;
-            const indent = Math.max(0, row.depth) * 14;
+            const indent = Math.max(0, row.depth) * 18;
             const w = Math.max(1, (row.value / total) * barWidth);
 
             svg.append("text")
                 .attr("x", 8 + indent)
                 .attr("y", y + 16)
                 .attr("font-size", 12)
-                .text(`↳ ${row.label} (${(row.value / 1_000_000).toFixed(3)} ms)`);
+                .text(`↳ ${row.name} | caller: ${row.caller} | callee: ${row.callee} | total: ${(row.value / 1_000_000).toFixed(3)} ms | self: ${(row.self / 1_000_000).toFixed(3)} ms`);
 
             svg.append("rect")
                 .attr("x", barStart)
