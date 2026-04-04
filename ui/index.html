@@ -14,13 +14,14 @@
 
 <h1>Nebula Tree Profile</h1>
 <button onclick="loadProfile()">Load Profile</button>
+<div id="summary" style="margin: 10px 0; font-weight: 600;"></div>
 <svg id="chart" width="1200" height="300"></svg>
 
 <script>
     async function loadProfile() {
         const data = await fetch("http://localhost:8082/profile").then(r => r.json());
         if (data.tree) {
-            drawTreeProfile(data.tree);
+            drawTreeProfile(data.tree, data.total_ns ?? data.tree.value_ns ?? 0);
             return;
         }
 
@@ -31,6 +32,7 @@
     function drawFlatFlamegraph(samples) {
         const svg = d3.select("#chart");
         svg.selectAll("*").remove();
+        d3.select("#summary").text("Flat mode (tree unavailable)");
 
         const entries = Object.entries(samples).map(([name, value]) => ({ name, value }));
         const total = d3.sum(entries, d => d.value);
@@ -61,57 +63,69 @@
         svg.attr("height", entries.length * height);
     }
 
-    function drawTreeProfile(tree) {
+    function drawTreeProfile(tree, totalNs) {
         const svg = d3.select("#chart");
         svg.selectAll("*").remove();
+        const summary = d3.select("#summary");
 
-        const rows = [];
-        const total = tree.value_ns || 1;
+        const total = totalNs || tree.value_ns || 1;
+        summary.text(`Total profile wall time: ${(total / 1_000_000).toFixed(3)} ms`);
 
-        function visit(node, depth, caller) {
+        const nodes = [];
+        function layout(node, depth, x0, x1, caller) {
             if (node.name !== "root") {
-                const topCallee = (node.children && node.children.length > 0) ? node.children[0].name : "∅";
-                rows.push({
-                    depth,
+                nodes.push({
                     name: node.name,
-                    caller: caller || "∅",
-                    callee: topCallee,
+                    caller: caller,
                     value: node.value_ns,
-                    self: node.self_ns ?? node.value_ns
+                    self: node.self_ns ?? node.value_ns,
+                    depth,
+                    x0,
+                    x1
                 });
             }
 
+            let cursor = x0;
             (node.children || []).forEach(child => {
-                visit(child, depth + 1, node.name === "root" ? "∅" : node.name);
+                const ratio = (node.value_ns > 0) ? (child.value_ns / node.value_ns) : 0;
+                const childWidth = (x1 - x0) * ratio;
+                const childX0 = cursor;
+                const childX1 = cursor + childWidth;
+                layout(child, depth + 1, childX0, childX1, node.name === "root" ? "∅" : node.name);
+                cursor += childWidth;
             });
         }
-
-        visit(tree, 0, "∅");
+        layout(tree, 0, 0, 1200, "∅");
 
         const rowHeight = 26;
-        const barStart = 690;
-        const barWidth = 500;
+        const maxDepth = d3.max(nodes, d => d.depth) ?? 0;
+        svg.attr("height", Math.max(300, (maxDepth + 2) * rowHeight));
 
-        rows.forEach((row, i) => {
-            const y = i * rowHeight;
-            const indent = Math.max(0, row.depth) * 18;
-            const w = Math.max(1, (row.value / total) * barWidth);
+        const groups = svg.selectAll("g.node")
+            .data(nodes)
+            .enter()
+            .append("g")
+            .attr("class", "node")
+            .attr("transform", d => `translate(${d.x0}, ${d.depth * rowHeight})`);
 
-            svg.append("text")
-                .attr("x", 8 + indent)
-                .attr("y", y + 16)
-                .attr("font-size", 12)
-                .text(`↳ ${row.name} | caller: ${row.caller} | callee: ${row.callee} | total: ${(row.value / 1_000_000).toFixed(3)} ms | self: ${(row.self / 1_000_000).toFixed(3)} ms`);
+        groups.append("rect")
+            .attr("width", d => Math.max(1, d.x1 - d.x0))
+            .attr("height", rowHeight - 4)
+            .attr("fill", (_, i) => d3.schemeCategory10[i % 10]);
 
-            svg.append("rect")
-                .attr("x", barStart)
-                .attr("y", y + 4)
-                .attr("width", w)
-                .attr("height", 14)
-                .attr("fill", d3.schemeCategory10[i % 10]);
-        });
+        groups.append("title")
+            .text(d =>
+                `${d.caller} -> ${d.name}\n` +
+                `total: ${(d.value / 1_000_000).toFixed(3)} ms\n` +
+                `self: ${(d.self / 1_000_000).toFixed(3)} ms`
+            );
 
-        svg.attr("height", Math.max(300, rows.length * rowHeight + 10));
+        groups.filter(d => (d.x1 - d.x0) > 90).append("text")
+            .attr("x", 5)
+            .attr("y", 16)
+            .attr("font-size", 11)
+            .attr("fill", "#111")
+            .text(d => `${d.name} ${(d.value / 1_000_000).toFixed(2)}ms`);
     }
 </script>
 
