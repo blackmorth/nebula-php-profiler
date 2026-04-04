@@ -1,24 +1,26 @@
 package main
 
 import (
-    "fmt"
-    "os"
+	"fmt"
+	"os"
+	"strings"
 )
 
-func WriteFlamegraph(path string, counts map[uint64]uint64) error {
-    f, err := os.Create(path)
-    if err != nil {
-        return err
-    }
-    defer f.Close()
+func WriteFlamegraph(path string, counts map[string]uint64) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
 
-    for h, c := range counts {
-        line := fmt.Sprintf("hash_%x %d\n", h, c)
-        _, err := f.WriteString(line)
-        if err != nil {
-            return err
-        }
-    }
+	for stack, c := range counts {
+		flameStack := strings.ReplaceAll(stack, "->", ";")
+		line := fmt.Sprintf("%s %d\n", flameStack, c)
+		_, err := f.WriteString(line)
+		if err != nil {
+			return err
+		}
+	}
 
-    return nil
+	return nil
 }

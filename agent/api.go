@@ -6,19 +6,11 @@ import (
 	"net/http"
 )
 
-func BuildFlatFlamegraph(snapshot map[uint64]uint64) ([]byte, error) {
-	// On construit un histogramme simple : hash -> count
-	flat := make(map[string]uint64)
-
-	for hash, count := range snapshot {
-		key := fmt.Sprintf("hash_%x", hash)
-		flat[key] = count
-	}
-
-	// Structure JSON finale
+func BuildFlatFlamegraph(snapshot map[string]uint64) ([]byte, error) {
 	out := map[string]interface{}{
-		"type":    "flat",
-		"samples": flat,
+		"type":       "flat",
+		"unit":       "nanoseconds",
+		"aggregates": snapshot,
 	}
 
 	return json.Marshal(out)

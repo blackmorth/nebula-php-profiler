@@ -10,6 +10,7 @@
 #include "zend_API.h"
 #include "zend_hash.h"
 #include "zend_types.h"
+#include <string.h>
 
 
 _Atomic int nebula_tick = 0;
@@ -45,6 +46,8 @@ void nebula_sample_now(zend_execute_data *ex)
     nebula_event_t ev;
     ev.ts = now_ns();
     ev.stack_hash = nebula_stack_hash(ex);
+    memset(ev.stack, 0, sizeof(ev.stack));
+    nebula_stack_trace(ex, ev.stack, sizeof(ev.stack));
 
     nebula_ring_push(ev);
 }
