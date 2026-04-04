@@ -1,7 +1,6 @@
 package main
 
 import (
-	"strings"
 	"sync"
 )
 
@@ -27,19 +26,25 @@ func (a *Aggregator) Add(ev NebulaEvent) {
 		stack = "unknown:0"
 	}
 
-	delta := uint64(1_000_000) // 1ms fallback
+	const fallbackDelta = uint64(1_000_000)    // 1ms
+	const maxTrustedDelta = uint64(50_000_000) // 50ms
+
+	delta := fallbackDelta
 	if a.hasLast && ev.Ts > a.lastTs {
 		delta = ev.Ts - a.lastTs
+	}
+	if delta > maxTrustedDelta {
+		// Large gaps usually mean idle time between requests; don't attribute
+		// that wall time to a single stack sample.
+		delta = fallbackDelta
 	}
 
 	a.lastTs = ev.Ts
 	a.hasLast = true
 
-	frames := strings.Split(stack, "->")
-	for i := range frames {
-		path := strings.Join(frames[:i+1], "->")
-		a.counts[path] += delta
-	}
+	// Keep only full stacks in the aggregate map. Prefix/inclusive views can be
+	// reconstructed later without double-counting at ingest time.
+	a.counts[stack] += delta
 }
 
 func (a *Aggregator) Snapshot() map[string]uint64 {
