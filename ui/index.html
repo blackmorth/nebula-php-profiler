@@ -19,7 +19,8 @@
 <script>
     async function loadProfile() {
         const data = await fetch("http://localhost:8082/profile").then(r => r.json());
-        drawFlatFlamegraph(data.samples);
+        const samples = data.samples ?? data.aggregates ?? {};
+        drawFlatFlamegraph(samples);
     }
 
     function drawFlatFlamegraph(samples) {

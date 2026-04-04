@@ -10,6 +10,7 @@ func BuildFlatFlamegraph(snapshot map[string]uint64) ([]byte, error) {
 	out := map[string]interface{}{
 		"type":       "flat",
 		"unit":       "nanoseconds",
+		"samples":    snapshot,
 		"aggregates": snapshot,
 	}
 
