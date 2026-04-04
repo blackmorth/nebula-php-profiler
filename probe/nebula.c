@@ -6,7 +6,9 @@ static void (*orig_execute_ex)(zend_execute_data *execute_data);
 
 static void nebula_execute_ex(zend_execute_data *execute_data)
 {
-    nebula_sample_now(execute_data); // pas de condition, on force
+    if (nebula_sampling_enabled) {
+        nebula_sample_now(execute_data);
+    }
 
     orig_execute_ex(execute_data);
 }
@@ -29,6 +31,7 @@ PHP_MSHUTDOWN_FUNCTION(nebula)
 
 PHP_RINIT_FUNCTION(nebula)
 {
+    nebula_check_trigger();
     return SUCCESS;
 }
 

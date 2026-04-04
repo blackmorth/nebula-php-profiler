@@ -4,11 +4,19 @@
 #include <pthread.h>
 #include <time.h>
 #include <unistd.h>
+#include "php.h"
+#include "php_globals.h"
+#include "php_variables.h"
+#include "zend_API.h"
+#include "zend_hash.h"
+#include "zend_types.h"
+
 
 _Atomic int nebula_tick = 0;
 
 static pthread_t sampler_thread;
 static int running = 0;
+bool nebula_sampling_enabled = false;
 
 static uint64_t now_ns()
 {
@@ -51,4 +59,32 @@ void nebula_sampler_stop()
 {
     running = 0;
     pthread_join(sampler_thread, NULL);
+}
+
+void nebula_check_trigger(void)
+{
+    nebula_sampling_enabled = false;
+
+    // Force $_SERVER initialization
+    if (!zend_is_auto_global_str(ZEND_STRL("_SERVER"))) {
+        return;
+    }
+
+    zval *server = zend_hash_str_find(&EG(symbol_table), ZEND_STRL("_SERVER"));
+    if (!server || Z_TYPE_P(server) != IS_ARRAY) {
+        return;
+    }
+
+    // Check header
+    zval *header = zend_hash_str_find(Z_ARRVAL_P(server), ZEND_STRL("HTTP_X_NEBULA_PROFILE"));
+    if (header && Z_TYPE_P(header) == IS_STRING && Z_STRLEN_P(header) > 0) {
+        nebula_sampling_enabled = true;
+        return;
+    }
+
+    // Check environment variable
+    char *env = getenv("NEBULA_PROFILE");
+    if (env && env[0] != '\0') {
+        nebula_sampling_enabled = true;
+    }
 }
