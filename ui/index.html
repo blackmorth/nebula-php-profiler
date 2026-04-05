@@ -31,7 +31,7 @@
     async function loadProfile() {
         const data = await fetch("http://localhost:8082/profile").then(r => r.json());
         if (data.tree) {
-            drawTreeProfile(data.tree, data.total_ns ?? data.tree.value_ns ?? 0);
+            drawTreeProfile(data.tree, data.total_ns ?? data.tree.value_ns ?? 0, data.meta ?? null);
             return;
         }
 
@@ -73,13 +73,18 @@
         svg.attr("height", entries.length * height);
     }
 
-    function drawTreeProfile(tree, totalNs) {
+    function drawTreeProfile(tree, totalNs, meta) {
         const svg = d3.select("#chart");
         svg.selectAll("*").remove();
         const summary = d3.select("#summary");
 
         const total = totalNs || tree.value_ns || 1;
-        summary.text(`Total sampled wall time: ${formatDuration(total)}`);
+        const details = [];
+        if (meta?.samples !== undefined) details.push(`Samples: ${meta.samples}`);
+        if (meta?.response_size_bytes !== undefined) details.push(`Response size: ${(meta.response_size_bytes / 1024).toFixed(3)} kB`);
+        if (meta?.timeline_threshold_ms !== undefined) details.push(`Timeline threshold: ${meta.timeline_threshold_ms} ms`);
+        if (meta?.transaction_name) details.push(`Transaction Name: ${meta.transaction_name}`);
+        summary.text(`Total sampled wall time: ${formatDuration(total)}${details.length ? " — " + details.join(", ") : ""}`);
 
         const hierarchy = d3.hierarchy(tree, d => d.children || []);
         const root = d3.tree().nodeSize([220, 90])(hierarchy);

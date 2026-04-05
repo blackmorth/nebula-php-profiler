@@ -20,8 +20,10 @@ type treeNode struct {
 	children map[string]*treeNode
 }
 
-func BuildFlatFlamegraph(snapshot map[string]uint64) ([]byte, error) {
+func BuildFlatFlamegraph(snapshot map[string]uint64, totalSamples uint64) ([]byte, error) {
 	root := buildTree(snapshot)
+	transactionName := inferTransactionName(snapshot)
+	const timelineThresholdMs = 10
 
 	out := map[string]interface{}{
 		"type":       "flat",
@@ -30,7 +32,18 @@ func BuildFlatFlamegraph(snapshot map[string]uint64) ([]byte, error) {
 		"samples":    snapshot,
 		"aggregates": snapshot,
 		"tree":       root,
+		"meta": map[string]interface{}{
+			"samples":               totalSamples,
+			"timeline_threshold_ms": timelineThresholdMs,
+			"transaction_name":      transactionName,
+		},
 	}
+
+	data, err := json.Marshal(out)
+	if err != nil {
+		return nil, err
+	}
+	out["meta"].(map[string]interface{})["response_size_bytes"] = len(data)
 
 	return json.Marshal(out)
 }
@@ -105,6 +118,25 @@ func finalizeTree(n *treeNode) *ProfileNode {
 	return out
 }
 
+func inferTransactionName(snapshot map[string]uint64) string {
+	var topStack string
+	var topValue uint64
+	for stack, value := range snapshot {
+		if value > topValue {
+			topValue = value
+			topStack = stack
+		}
+	}
+	if topStack == "" {
+		return "unknown"
+	}
+	parts := strings.Split(topStack, "->")
+	if len(parts) == 0 {
+		return topStack
+	}
+	return parts[len(parts)-1]
+}
+
 func StartAPI(agg *Aggregator) {
 	http.HandleFunc("/profile", func(w http.ResponseWriter, r *http.Request) {
 		// CORS permissif pour dev
@@ -117,7 +149,8 @@ func StartAPI(agg *Aggregator) {
 		}
 
 		snapshot := agg.Snapshot()
-		data, err := BuildFlatFlamegraph(snapshot)
+		totalSamples, _ := agg.SampleStats()
+		data, err := BuildFlatFlamegraph(snapshot, totalSamples)
 		if err != nil {
 			http.Error(w, err.Error(), 500)
 			return

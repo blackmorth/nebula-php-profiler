@@ -7,13 +7,16 @@ import (
 type Aggregator struct {
 	mu      sync.Mutex
 	counts  map[string]uint64
+	samples map[string]uint64
+	total   uint64
 	lastTs  uint64
 	hasLast bool
 }
 
 func NewAggregator() *Aggregator {
 	return &Aggregator{
-		counts: make(map[string]uint64),
+		counts:  make(map[string]uint64),
+		samples: make(map[string]uint64),
 	}
 }
 
@@ -45,6 +48,8 @@ func (a *Aggregator) Add(ev NebulaEvent) {
 	// Keep only full stacks in the aggregate map. Prefix/inclusive views can be
 	// reconstructed later without double-counting at ingest time.
 	a.counts[stack] += delta
+	a.samples[stack]++
+	a.total++
 }
 
 func (a *Aggregator) Snapshot() map[string]uint64 {
@@ -56,4 +61,15 @@ func (a *Aggregator) Snapshot() map[string]uint64 {
 		out[k] = v
 	}
 	return out
+}
+
+func (a *Aggregator) SampleStats() (uint64, map[string]uint64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	out := make(map[string]uint64, len(a.samples))
+	for k, v := range a.samples {
+		out[k] = v
+	}
+	return a.total, out
 }
