@@ -160,7 +160,7 @@ func inferTransactionName(snapshot map[string]uint64) string {
 	if len(parts) == 0 {
 		return topStack
 	}
-	return parts[len(parts)-1]
+	return parts[0]
 }
 
 func StartAPI(agg *Aggregator) {
