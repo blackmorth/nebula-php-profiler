@@ -20,6 +20,14 @@
 <svg id="chart" width="1400" height="700"></svg>
 
 <script>
+    function formatDuration(ns) {
+        if (!Number.isFinite(ns) || ns < 0) return "0 ns";
+        if (ns < 1_000) return `${ns.toFixed(0)} ns`;
+        if (ns < 1_000_000) return `${(ns / 1_000).toFixed(2)} µs`;
+        if (ns < 1_000_000_000) return `${(ns / 1_000_000).toFixed(3)} ms`;
+        return `${(ns / 1_000_000_000).toFixed(3)} s`;
+    }
+
     async function loadProfile() {
         const data = await fetch("http://localhost:8082/profile").then(r => r.json());
         if (data.tree) {
@@ -71,7 +79,7 @@
         const summary = d3.select("#summary");
 
         const total = totalNs || tree.value_ns || 1;
-        summary.text(`Total sampled wall time: ${(total / 1_000_000).toFixed(3)} ms`);
+        summary.text(`Total sampled wall time: ${formatDuration(total)}`);
 
         const hierarchy = d3.hierarchy(tree, d => d.children || []);
         const root = d3.tree().nodeSize([220, 90])(hierarchy);
@@ -129,7 +137,7 @@
                 const ns = d.data.value_ns || 0;
                 const selfNs = d.data.self_ns || 0;
                 const pct = total > 0 ? (ns / total) * 100 : 0;
-                return `${d.data.name}\nTotal: ${(ns / 1_000_000).toFixed(3)} ms (${pct.toFixed(2)}%)\nSelf: ${(selfNs / 1_000_000).toFixed(3)} ms`;
+                return `${d.data.name}\nTotal: ${formatDuration(ns)} (${pct.toFixed(2)}%)\nSelf: ${formatDuration(selfNs)}`;
             });
 
         nodes.append("text")
@@ -145,7 +153,7 @@
             .text(d => {
                 const ns = d.data.value_ns || 0;
                 const pct = total > 0 ? (ns / total) * 100 : 0;
-                return `${(ns / 1_000_000).toFixed(3)} ms • ${pct.toFixed(2)}%`;
+                return `${formatDuration(ns)} • ${pct.toFixed(2)}%`;
             });
     }
 </script>
