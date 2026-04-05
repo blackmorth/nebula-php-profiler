@@ -34,7 +34,7 @@ services:
       args:
         PHP_VERSION: 8.3-cli
     environment:
-      - PROFILE_NAME=php82
+      - PROFILE_NAME=php83
     volumes:
       - ./dist:/artifacts
 
