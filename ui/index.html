@@ -2,29 +2,47 @@
 <html>
 <head>
     <meta charset="utf-8">
-    <title>Nebula Flat Flamegraph</title>
+    <title>Nebula Call Tree</title>
     <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
     <style>
         body { font-family: sans-serif; margin: 20px; }
-        #chart { border: 1px solid #ccc; }
-        .bar text { fill: #000; font-size: 12px; }
+        #chart { border: 1px solid #ccc; background: #fafafa; }
+        .node-label { font-size: 12px; fill: #1f2937; }
+        .node-meta { font-size: 11px; fill: #4b5563; }
+        .link { fill: none; stroke: #9ca3af; stroke-width: 1.5px; }
     </style>
 </head>
 <body>
 
-<h1>Nebula Flat Flamegraph</h1>
+<h1>Nebula Call Tree</h1>
 <button onclick="loadProfile()">Load Profile</button>
-<svg id="chart" width="1200" height="300"></svg>
+<div id="summary" style="margin: 10px 0; font-weight: 600;"></div>
+<svg id="chart" width="1400" height="700"></svg>
 
 <script>
+    function formatDuration(ns) {
+        if (!Number.isFinite(ns) || ns < 0) return "0 ns";
+        if (ns < 1_000) return `${ns.toFixed(0)} ns`;
+        if (ns < 1_000_000) return `${(ns / 1_000).toFixed(2)} µs`;
+        if (ns < 1_000_000_000) return `${(ns / 1_000_000).toFixed(3)} ms`;
+        return `${(ns / 1_000_000_000).toFixed(3)} s`;
+    }
+
     async function loadProfile() {
         const data = await fetch("http://localhost:8082/profile").then(r => r.json());
-        drawFlatFlamegraph(data.samples);
+        if (data.tree) {
+            drawTreeProfile(data.tree, data.total_ns ?? data.tree.value_ns ?? 0, data.meta ?? null);
+            return;
+        }
+
+        const samples = data.samples ?? data.aggregates ?? {};
+        drawFlatFlamegraph(samples);
     }
 
     function drawFlatFlamegraph(samples) {
         const svg = d3.select("#chart");
         svg.selectAll("*").remove();
+        d3.select("#summary").text("Flat mode (tree unavailable)");
 
         const entries = Object.entries(samples).map(([name, value]) => ({ name, value }));
         const total = d3.sum(entries, d => d.value);
@@ -53,6 +71,95 @@
         });
 
         svg.attr("height", entries.length * height);
+    }
+
+    function drawTreeProfile(tree, totalNs, meta) {
+        const svg = d3.select("#chart");
+        svg.selectAll("*").remove();
+        const summary = d3.select("#summary");
+
+        const total = totalNs || tree.value_ns || 1;
+        const details = [];
+        if (meta?.samples !== undefined) details.push(`Samples: ${meta.samples}`);
+        if (meta?.response_size_bytes !== undefined) details.push(`Response size: ${(meta.response_size_bytes / 1024).toFixed(3)} kB`);
+        if (meta?.timeline_threshold_ms !== undefined) details.push(`Timeline threshold: ${meta.timeline_threshold_ms} ms`);
+        if (meta?.transaction_name) details.push(`Transaction Name: ${meta.transaction_name}`);
+        summary.text(`Total sampled wall time: ${formatDuration(total)}${details.length ? " — " + details.join(", ") : ""}`);
+
+        const hierarchy = d3.hierarchy(tree, d => d.children || []);
+        const root = d3.tree().nodeSize([220, 90])(hierarchy);
+
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        root.each(d => {
+            if (d.x < minX) minX = d.x;
+            if (d.x > maxX) maxX = d.x;
+            if (d.y > maxY) maxY = d.y;
+        });
+
+        const width = Math.max(1400, (maxX - minX) + 240);
+        const height = Math.max(700, maxY + 220);
+        svg.attr("width", width).attr("height", height);
+
+        const g = svg.append("g").attr("transform", `translate(${120 - minX}, 60)`);
+
+        svg.append("defs")
+            .append("marker")
+            .attr("id", "arrow")
+            .attr("viewBox", "0 -5 10 10")
+            .attr("refX", 10)
+            .attr("refY", 0)
+            .attr("markerWidth", 6)
+            .attr("markerHeight", 6)
+            .attr("orient", "auto")
+            .append("path")
+            .attr("d", "M0,-5L10,0L0,5")
+            .attr("fill", "#9ca3af");
+
+        const linkGen = d3.linkVertical().x(d => d.x).y(d => d.y);
+        g.selectAll(".link")
+            .data(root.links())
+            .enter()
+            .append("path")
+            .attr("class", "link")
+            .attr("marker-end", "url(#arrow)")
+            .attr("d", linkGen);
+
+        const nodes = g.selectAll(".node")
+            .data(root.descendants())
+            .enter()
+            .append("g")
+            .attr("class", "node")
+            .attr("transform", d => `translate(${d.x},${d.y})`);
+
+        nodes.append("circle")
+            .attr("r", d => d.depth === 0 ? 6 : 5)
+            .attr("fill", d => d.depth === 0 ? "#2563eb" : "#0ea5e9");
+
+        nodes.append("title")
+            .text(d => {
+                const ns = d.data.value_ns || 0;
+                const selfNs = d.data.self_ns || 0;
+                const pct = total > 0 ? (ns / total) * 100 : 0;
+                return `${d.data.name}\nTotal: ${formatDuration(ns)} (${pct.toFixed(2)}%)\nSelf: ${formatDuration(selfNs)}`;
+            });
+
+        nodes.append("text")
+            .attr("class", "node-label")
+            .attr("dy", "-0.4em")
+            .attr("x", 10)
+            .text(d => d.data.name);
+
+        nodes.append("text")
+            .attr("class", "node-meta")
+            .attr("dy", "0.9em")
+            .attr("x", 10)
+            .text(d => {
+                const ns = d.data.value_ns || 0;
+                const pct = total > 0 ? (ns / total) * 100 : 0;
+                return `${formatDuration(ns)} • ${pct.toFixed(2)}%`;
+            });
     }
 </script>
 

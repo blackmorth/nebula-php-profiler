@@ -2,11 +2,12 @@
 #include "php_nebula.h"
 #include "sampler.h"
 #include "ringbuf.h"
+#include <stdatomic.h>
 static void (*orig_execute_ex)(zend_execute_data *execute_data);
 
 static void nebula_execute_ex(zend_execute_data *execute_data)
 {
-    if (nebula_sampling_enabled) {
+    if (nebula_sampling_enabled && atomic_exchange(&nebula_tick, 0) == 1) {
         nebula_sample_now(execute_data);
     }
 
@@ -32,11 +33,18 @@ PHP_MSHUTDOWN_FUNCTION(nebula)
 PHP_RINIT_FUNCTION(nebula)
 {
     nebula_check_trigger();
+    if (nebula_sampling_enabled) {
+        atomic_store(&nebula_tick, 0);
+        nebula_sampler_start();
+    }
     return SUCCESS;
 }
 
 PHP_RSHUTDOWN_FUNCTION(nebula)
 {
+    if (nebula_sampling_enabled) {
+        nebula_sampler_stop();
+    }
     return SUCCESS;
 }
 

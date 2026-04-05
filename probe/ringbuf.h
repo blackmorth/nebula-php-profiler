@@ -9,6 +9,7 @@
 typedef struct {
     uint64_t ts;
     uint64_t stack_hash;
+    char stack[512];
 } nebula_event_t;
 
 typedef struct {
