@@ -54,12 +54,14 @@ void nebula_sample_now(zend_execute_data *ex)
 
 void nebula_sampler_start()
 {
+    if (running) return;
     running = 1;
     pthread_create(&sampler_thread, NULL, nebula_thread_fn, NULL);
 }
 
 void nebula_sampler_stop()
 {
+    if (!running) return;
     running = 0;
     pthread_join(sampler_thread, NULL);
 }
