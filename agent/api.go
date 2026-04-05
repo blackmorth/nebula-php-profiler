@@ -69,7 +69,11 @@ func buildTree(snapshot map[string]uint64) *ProfileNode {
 		}
 	}
 
-	return finalizeTree(root)
+	final := finalizeTree(root)
+	if len(final.Children) == 1 {
+		return final.Children[0]
+	}
+	return final
 }
 
 func finalizeTree(n *treeNode) *ProfileNode {
