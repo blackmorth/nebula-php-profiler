@@ -21,9 +21,12 @@ type treeNode struct {
 }
 
 func BuildFlatFlamegraph(snapshot map[string]uint64, totalSamples uint64) ([]byte, error) {
-	root := buildTree(snapshot)
-	transactionName := inferTransactionName(snapshot)
 	const timelineThresholdMs = 10
+	thresholdNs := uint64(timelineThresholdMs) * 1_000_000
+
+	root := buildTree(snapshot)
+	root = applyThreshold(root, thresholdNs, true)
+	transactionName := inferTransactionName(snapshot)
 
 	out := map[string]interface{}{
 		"type":       "flat",
@@ -34,6 +37,7 @@ func BuildFlatFlamegraph(snapshot map[string]uint64, totalSamples uint64) ([]byt
 		"tree":       root,
 		"meta": map[string]interface{}{
 			"samples":               totalSamples,
+			"sample_count":          totalSamples,
 			"timeline_threshold_ms": timelineThresholdMs,
 			"transaction_name":      transactionName,
 		},
@@ -116,6 +120,28 @@ func finalizeTree(n *treeNode) *ProfileNode {
 	}
 
 	return out
+}
+
+func applyThreshold(n *ProfileNode, thresholdNs uint64, keep bool) *ProfileNode {
+	if n == nil {
+		return nil
+	}
+	out := &ProfileNode{
+		Name:    n.Name,
+		ValueNs: n.ValueNs,
+		SelfNs:  n.SelfNs,
+	}
+	for _, child := range n.Children {
+		shouldKeep := child.ValueNs >= thresholdNs
+		filtered := applyThreshold(child, thresholdNs, shouldKeep)
+		if filtered != nil {
+			out.Children = append(out.Children, filtered)
+		}
+	}
+	if keep || len(out.Children) > 0 {
+		return out
+	}
+	return nil
 }
 
 func inferTransactionName(snapshot map[string]uint64) string {
