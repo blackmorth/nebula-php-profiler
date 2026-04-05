@@ -60,7 +60,8 @@ int nebula_stack_trace(zend_execute_data *ex, char *buf, uint32_t buf_size)
         }
 
         if (strcmp(name, "{main}") == 0 && filename) {
-            snprintf(tmp_frames[depth], sizeof(tmp_frames[depth]), "%s:%d", nebula_basename(filename), lineno);
+            // Keep script origin stable across opcodes/lines.
+            snprintf(tmp_frames[depth], sizeof(tmp_frames[depth]), "%s", nebula_basename(filename));
         } else {
             snprintf(tmp_frames[depth], sizeof(tmp_frames[depth]), "%s:%d", name, lineno);
         }
