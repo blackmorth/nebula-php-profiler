@@ -10,16 +10,20 @@ func main() {
 	fmt.Println("Nebula agent starting...")
 
 	size := HeaderSize + Capacity*EventSize
-
-	mem, err := OpenSharedMemory("/dev/shm/nebula_shm", size)
-	if err != nil {
-		panic(err)
-	}
-
-	ring := NewRing(mem)
 	agg := NewAggregator()
-
 	StartAPI(agg)
+
+	var ring *Ring
+	for {
+		mem, err := OpenSharedMemory("/dev/shm/nebula_shm", size)
+		if err != nil {
+			fmt.Printf("shared memory not ready (%v), retrying in 1s...\n", err)
+			time.Sleep(1 * time.Second)
+			continue
+		}
+		ring = NewRing(mem)
+		break
+	}
 
 	exportTicker := time.NewTicker(5 * time.Second)
 	readTicker := time.NewTicker(1 * time.Second)

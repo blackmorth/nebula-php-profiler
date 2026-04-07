@@ -5,7 +5,7 @@
 }
 
 :8081 {
-    @agent_api path /profile
+    @agent_api path /profile*
     reverse_proxy @agent_api agent:8082
 
     root * /usr/share/caddy
