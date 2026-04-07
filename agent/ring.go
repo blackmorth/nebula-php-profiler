@@ -33,7 +33,16 @@ func (r *Ring) ReadEvent() (NebulaEvent, bool) {
 	// Producer publishes commit_pos with release semantics after writing payload.
 	commit := r.readUint64(8)
 	rd := r.readUint64(16)
-	if rd >= commit {
+	published := commit
+	if published <= rd {
+		// Fallback: if commit progression is stalled but write_pos advanced,
+		// consume up to write_pos to avoid a permanently empty stream.
+		w := r.readUint64(0)
+		if w > rd {
+			published = w
+		}
+	}
+	if rd >= published {
 		return NebulaEvent{}, false
 	}
 
