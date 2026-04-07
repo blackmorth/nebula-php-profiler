@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
+	"time"
 )
 
 type ProfileNode struct {
@@ -42,12 +44,6 @@ func BuildFlatFlamegraph(snapshot map[string]uint64, totalSamples uint64) ([]byt
 			"transaction_name":      transactionName,
 		},
 	}
-
-	data, err := json.Marshal(out)
-	if err != nil {
-		return nil, err
-	}
-	out["meta"].(map[string]interface{})["response_size_bytes"] = len(data)
 
 	return json.Marshal(out)
 }
@@ -164,9 +160,14 @@ func inferTransactionName(snapshot map[string]uint64) string {
 }
 
 func StartAPI(agg *Aggregator) {
-	http.HandleFunc("/profile", func(w http.ResponseWriter, r *http.Request) {
-		// CORS permissif pour dev
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+	allowOrigin := os.Getenv("NEBULA_CORS_ALLOW_ORIGIN")
+	if allowOrigin == "" {
+		allowOrigin = "*"
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/profile", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", allowOrigin)
 		w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 
@@ -186,9 +187,19 @@ func StartAPI(agg *Aggregator) {
 		w.Write(data)
 	})
 
+	server := &http.Server{
+		Addr:              ":8082",
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
 	go func() {
 		fmt.Println("Agent API listening on :8082")
-		http.ListenAndServe(":8082", nil)
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			fmt.Printf("API server error: %v\n", err)
+		}
 	}()
-
 }

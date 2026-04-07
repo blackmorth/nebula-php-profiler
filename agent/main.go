@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"sync/atomic"
 	"time"
 )
 
@@ -18,7 +19,7 @@ func main() {
 	ring := NewRing(mem)
 	agg := NewAggregator()
 
-	StartAPI(agg) // NEW — démarre l’API /profile sans bloquer
+	StartAPI(agg)
 
 	exportTicker := time.NewTicker(5 * time.Second)
 	readTicker := time.NewTicker(1 * time.Second)
@@ -26,18 +27,27 @@ func main() {
 	defer exportTicker.Stop()
 	defer readTicker.Stop()
 
-	count := 0
+	var count uint64
+	exportBusy := int32(0)
 
 	for {
 		select {
 		case <-readTicker.C:
-			fmt.Printf("Read %d events last second\n", count)
-			count = 0
+			fmt.Printf("Read %d events last second\n", atomic.SwapUint64(&count, 0))
 
 		case <-exportTicker.C:
+			if !atomic.CompareAndSwapInt32(&exportBusy, 0, 1) {
+				continue
+			}
 			snapshot := agg.Snapshot()
-			WriteFlamegraph("out.txt", snapshot)
-			fmt.Printf("Exported flamegraph with %d stacks\n", len(snapshot))
+			go func(s map[string]uint64) {
+				defer atomic.StoreInt32(&exportBusy, 0)
+				if err := WriteFlamegraph("out.txt", s); err != nil {
+					fmt.Printf("flamegraph export error: %v\n", err)
+					return
+				}
+				fmt.Printf("Exported flamegraph with %d stacks\n", len(s))
+			}(snapshot)
 
 		default:
 			ev, ok := ring.ReadEvent()
@@ -46,7 +56,7 @@ func main() {
 				continue
 			}
 
-			count++
+			atomic.AddUint64(&count, 1)
 			agg.Add(ev)
 		}
 	}

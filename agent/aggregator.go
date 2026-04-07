@@ -5,18 +5,20 @@ import (
 )
 
 type Aggregator struct {
-	mu      sync.Mutex
-	counts  map[string]uint64
-	samples map[string]uint64
-	total   uint64
-	lastTs  uint64
-	hasLast bool
+	mu            sync.Mutex
+	counts        map[string]uint64
+	samples       map[string]uint64
+	total         uint64
+	lastTsByHash  map[uint64]uint64
+	globalLastTs  uint64
+	globalHasLast bool
 }
 
 func NewAggregator() *Aggregator {
 	return &Aggregator{
-		counts:  make(map[string]uint64),
-		samples: make(map[string]uint64),
+		counts:       make(map[string]uint64),
+		samples:      make(map[string]uint64),
+		lastTsByHash: make(map[uint64]uint64),
 	}
 }
 
@@ -33,17 +35,24 @@ func (a *Aggregator) Add(ev NebulaEvent) {
 	const maxTrustedDelta = uint64(50_000_000) // 50ms
 
 	delta := fallbackDelta
-	if a.hasLast && ev.Ts > a.lastTs {
-		delta = ev.Ts - a.lastTs
+	if ev.StackHash != 0 {
+		if lastTs, ok := a.lastTsByHash[ev.StackHash]; ok && ev.Ts > lastTs {
+			delta = ev.Ts - lastTs
+		}
+		a.lastTsByHash[ev.StackHash] = ev.Ts
+	} else {
+		if a.globalHasLast && ev.Ts > a.globalLastTs {
+			delta = ev.Ts - a.globalLastTs
+		}
+		a.globalLastTs = ev.Ts
+		a.globalHasLast = true
 	}
+
 	if delta > maxTrustedDelta {
 		// Large gaps usually mean idle time between requests; don't attribute
 		// that wall time to a single stack sample.
 		delta = fallbackDelta
 	}
-
-	a.lastTs = ev.Ts
-	a.hasLast = true
 
 	// Keep only full stacks in the aggregate map. Prefix/inclusive views can be
 	// reconstructed later without double-counting at ingest time.

@@ -6,7 +6,8 @@ type NebulaEvent struct {
 	Ts        uint64
 	StackHash uint64
 	Stack     [512]byte
-	Truncate  uint64
+	Truncated uint8
+	_         [7]byte
 }
 
 const EventSize = int(unsafe.Sizeof(NebulaEvent{}))
