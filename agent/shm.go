@@ -8,7 +8,7 @@ import (
 )
 
 func OpenSharedMemory(path string, size int) ([]byte, error) {
-	fd, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0600)
+	fd, err := os.OpenFile(path, os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
 	}
@@ -18,11 +18,7 @@ func OpenSharedMemory(path string, size int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if st.Size() == 0 {
-		if err := fd.Truncate(int64(size)); err != nil {
-			return nil, err
-		}
-	} else if st.Size() != int64(size) {
+	if st.Size() != int64(size) {
 		return nil, fmt.Errorf("shared memory size mismatch: existing=%d expected=%d", st.Size(), size)
 	}
 
