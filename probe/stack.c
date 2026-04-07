@@ -1,23 +1,46 @@
 #include "stack.h"
+#include "ringbuf.h"
 #include <stdio.h>
 #include <string.h>
 #include "Zend/zend_types.h"
 
-static inline uint64_t fnv1a(uint64_t h, uint64_t x)
+static inline uint64_t fnv1a(uint64_t h, const char *s, size_t len)
 {
-    h ^= x;
-    h *= 1099511628211ULL;
+    for (size_t i = 0; i < len; i++) {
+        h ^= (uint64_t)(unsigned char)s[i];
+        h *= 1099511628211ULL;
+    }
     return h;
 }
 
+/*
+ * FIX: hash calculé sur les noms de fonctions (chaînes) plutôt que sur les
+ * pointeurs zend_function *. Les pointeurs varient avec ASLR et les recharges
+ * OPcache, rendant l'agrégation cross-requête impossible.
+ * On mixe : class_name::method_name ou function_name, + filename pour {main}.
+ */
 uint64_t nebula_stack_hash(zend_execute_data *ex)
 {
-    uint64_t h = 1469598103934665603ULL;
+    uint64_t h = 14695981039346656037ULL; // FNV offset basis
     int depth = 0;
 
     while (ex && depth < 64) {
         zend_function *f = ex->func;
-        h = fnv1a(h, (uint64_t)(uintptr_t)f);
+        if (f) {
+            if (f->common.scope && f->common.scope->name) {
+                const char *cls = ZSTR_VAL(f->common.scope->name);
+                h = fnv1a(h, cls, strlen(cls));
+                h = fnv1a(h, "::", 2);
+            }
+            if (f->common.function_name) {
+                const char *fn = ZSTR_VAL(f->common.function_name);
+                h = fnv1a(h, fn, strlen(fn));
+            } else if (f->type == ZEND_USER_FUNCTION && f->op_array.filename) {
+                /* {main} : on hash le nom de fichier pour différencier les scripts */
+                const char *file = ZSTR_VAL(f->op_array.filename);
+                h = fnv1a(h, file, strlen(file));
+            }
+        }
         ex = ex->prev_execute_data;
         depth++;
     }
@@ -60,7 +83,6 @@ int nebula_stack_trace(zend_execute_data *ex, char *buf, uint32_t buf_size)
         }
 
         if (strcmp(name, "{main}") == 0 && filename) {
-            // Keep script origin stable across opcodes/lines.
             snprintf(tmp_frames[depth], sizeof(tmp_frames[depth]), "%s", nebula_basename(filename));
         } else {
             snprintf(tmp_frames[depth], sizeof(tmp_frames[depth]), "%s:%d", name, lineno);

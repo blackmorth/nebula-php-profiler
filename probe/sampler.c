@@ -12,12 +12,13 @@
 #include "zend_types.h"
 #include <string.h>
 
-
 _Atomic int nebula_tick = 0;
 
 static pthread_t sampler_thread;
-static int running = 0;
-bool nebula_sampling_enabled = false;
+/* FIX: atomic_int pour éviter le data race thread PHP / thread sampler */
+static atomic_int running = 0;
+/* FIX: _Atomic bool pour la visibilité cross-thread */
+_Atomic bool nebula_sampling_enabled = false;
 
 static uint64_t now_ns()
 {
@@ -32,7 +33,8 @@ static void *nebula_thread_fn(void *arg)
     ts.tv_sec = 0;
     ts.tv_nsec = 1 * 1000 * 1000; // 1ms
 
-    while (running) {
+    /* FIX: lecture atomique */
+    while (atomic_load_explicit(&running, memory_order_acquire)) {
         nanosleep(&ts, NULL);
         atomic_store(&nebula_tick, 1);
     }
@@ -47,30 +49,35 @@ void nebula_sample_now(zend_execute_data *ex)
     ev.ts = now_ns();
     ev.stack_hash = nebula_stack_hash(ex);
     memset(ev.stack, 0, sizeof(ev.stack));
-    nebula_stack_trace(ex, ev.stack, sizeof(ev.stack));
+
+    int written = nebula_stack_trace(ex, ev.stack, sizeof(ev.stack));
+
+    /* FIX: détecter la troncature — si on a rempli tout le buffer, la trace
+       est probablement coupée. */
+    ev.truncated = (written == (int)sizeof(ev.stack) - 1) ? 1 : 0;
 
     nebula_ring_push(ev);
 }
 
 void nebula_sampler_start()
 {
-    if (running) return;
-    running = 1;
+    /* FIX: compare_exchange pour éviter un double-start */
+    int expected = 0;
+    if (!atomic_compare_exchange_strong(&running, &expected, 1)) return;
     pthread_create(&sampler_thread, NULL, nebula_thread_fn, NULL);
 }
 
 void nebula_sampler_stop()
 {
-    if (!running) return;
-    running = 0;
+    int expected = 1;
+    if (!atomic_compare_exchange_strong(&running, &expected, 0)) return;
     pthread_join(sampler_thread, NULL);
 }
 
 void nebula_check_trigger(void)
 {
-    nebula_sampling_enabled = false;
+    atomic_store(&nebula_sampling_enabled, false);
 
-    // Force $_SERVER initialization
     if (!zend_is_auto_global_str(ZEND_STRL("_SERVER"))) {
         return;
     }
@@ -80,16 +87,14 @@ void nebula_check_trigger(void)
         return;
     }
 
-    // Check header
     zval *header = zend_hash_str_find(Z_ARRVAL_P(server), ZEND_STRL("HTTP_X_NEBULA_PROFILE"));
     if (header && Z_TYPE_P(header) == IS_STRING && Z_STRLEN_P(header) > 0) {
-        nebula_sampling_enabled = true;
+        atomic_store(&nebula_sampling_enabled, true);
         return;
     }
 
-    // Check environment variable
     char *env = getenv("NEBULA_PROFILE");
     if (env && env[0] != '\0') {
-        nebula_sampling_enabled = true;
+        atomic_store(&nebula_sampling_enabled, true);
     }
 }

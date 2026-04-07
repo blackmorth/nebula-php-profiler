@@ -6,14 +6,21 @@
 
 #define NEBULA_CAPACITY 65536 // 64k events
 
+/* FIX: flag dans la stack string pour signaler une troncature au collecteur.
+   Le dernier octet du champ stack est réservé : 1 = tronqué. */
+#define NEBULA_STACK_SIZE 512
+#define NEBULA_TRUNCATED_MARKER '\x01'
+
 typedef struct {
     uint64_t ts;
     uint64_t stack_hash;
-    char stack[512];
+    char     stack[NEBULA_STACK_SIZE];
+    uint8_t  truncated; /* FIX: 1 si la stack a été tronquée à 512 octets */
 } nebula_event_t;
 
 typedef struct {
     atomic_uint_least64_t write_pos;
+    atomic_uint_least64_t commit_pos;
     atomic_uint_least64_t read_pos;
     nebula_event_t buffer[NEBULA_CAPACITY];
 } nebula_ring_t;

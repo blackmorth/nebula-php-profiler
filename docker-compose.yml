@@ -49,6 +49,8 @@ services:
       - ./dist/nebula-php82.so:/usr/local/lib/php/extensions/no-debug-non-zts-20220829/nebula.so
       - ./probe/nebula.ini:/usr/local/etc/php/conf.d/nebula.ini
       - ./app:/var/www/html
+    environment:
+      - NEBULA_PROFILE=1
     networks:
       - nebula-net
 
