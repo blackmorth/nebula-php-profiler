@@ -29,7 +29,11 @@
     }
 
     async function loadProfile() {
-        const data = await fetch("http://localhost:8082/profile").then(r => r.json());
+        const response = await fetch("/profile");
+        if (!response.ok) {
+            throw new Error(`Profile request failed (${response.status})`);
+        }
+        const data = await response.json();
         if (data.tree) {
             drawTreeProfile(data.tree, data.total_ns ?? data.tree.value_ns ?? 0, data.meta ?? null);
             return;
