@@ -9,14 +9,20 @@ type Aggregator struct {
 	counts  map[string]uint64
 	samples map[string]uint64
 	total   uint64
-	lastTs  uint64
-	hasLast bool
+
+	// FIX: lastTs indexé par StackHash plutôt que global.
+	// Avec plusieurs workers FPM, des events de requêtes différentes
+	// s'entrelacent dans le ring. Un lastTs global attribue le delta entre
+	// la fin d'une requête A et le début d'une requête B à la stack de B,
+	// faussant les mesures wall-time.
+	lastTs map[uint64]uint64
 }
 
 func NewAggregator() *Aggregator {
 	return &Aggregator{
 		counts:  make(map[string]uint64),
 		samples: make(map[string]uint64),
+		lastTs:  make(map[uint64]uint64),
 	}
 }
 
@@ -29,24 +35,25 @@ func (a *Aggregator) Add(ev NebulaEvent) {
 		stack = "unknown:0"
 	}
 
+	// FIX: signaler dans le label les stacks tronquées pour ne pas les agréger
+	// silencieusement avec des stacks complètes de même préfixe.
+	if ev.IsTruncated() {
+		stack += " [truncated]"
+	}
+
 	const fallbackDelta = uint64(1_000_000)    // 1ms
 	const maxTrustedDelta = uint64(50_000_000) // 50ms
 
 	delta := fallbackDelta
-	if a.hasLast && ev.Ts > a.lastTs {
-		delta = ev.Ts - a.lastTs
+	if last, ok := a.lastTs[ev.StackHash]; ok && ev.Ts > last {
+		delta = ev.Ts - last
 	}
 	if delta > maxTrustedDelta {
-		// Large gaps usually mean idle time between requests; don't attribute
-		// that wall time to a single stack sample.
 		delta = fallbackDelta
 	}
 
-	a.lastTs = ev.Ts
-	a.hasLast = true
+	a.lastTs[ev.StackHash] = ev.Ts
 
-	// Keep only full stacks in the aggregate map. Prefix/inclusive views can be
-	// reconstructed later without double-counting at ingest time.
 	a.counts[stack] += delta
 	a.samples[stack]++
 	a.total++

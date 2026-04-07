@@ -18,7 +18,7 @@ func main() {
 	ring := NewRing(mem)
 	agg := NewAggregator()
 
-	StartAPI(agg) // NEW — démarre l’API /profile sans bloquer
+	StartAPI(agg)
 
 	exportTicker := time.NewTicker(5 * time.Second)
 	readTicker := time.NewTicker(1 * time.Second)
@@ -35,9 +35,18 @@ func main() {
 			count = 0
 
 		case <-exportTicker.C:
+			// FIX: export dans une goroutine dédiée pour ne pas bloquer la
+			// boucle de lecture pendant l'écriture disque. On prend le snapshot
+			// ici (dans la goroutine principale) pour éviter tout problème de
+			// cohérence, puis on délègue l'I/O.
 			snapshot := agg.Snapshot()
-			WriteFlamegraph("out.txt", snapshot)
-			fmt.Printf("Exported flamegraph with %d stacks\n", len(snapshot))
+			go func(snap map[string]uint64) {
+				if err := WriteFlamegraph("out.txt", snap); err != nil {
+					fmt.Printf("flamegraph export error: %v\n", err)
+				} else {
+					fmt.Printf("Exported flamegraph with %d stacks\n", len(snap))
+				}
+			}(snapshot)
 
 		default:
 			ev, ok := ring.ReadEvent()

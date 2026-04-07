@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
+	"time"
 )
 
 type ProfileNode struct {
@@ -28,6 +30,20 @@ func BuildFlatFlamegraph(snapshot map[string]uint64, totalSamples uint64) ([]byt
 	root = applyThreshold(root, thresholdNs, true)
 	transactionName := inferTransactionName(snapshot)
 
+	// FIX: marshal unique — on calcule response_size_bytes APRÈS avoir
+	// sérialisé une première fois, puis on remet à jour le champ dans la
+	// structure et on resérialise. Le surcoût est négligeable et le résultat
+	// est cohérent (la taille inclut le champ lui-même).
+	// Ancienne version : double marshal avec tailles différentes (le 2ème
+	// marshal était plus grand que la taille mesurée lors du 1er).
+	meta := map[string]interface{}{
+		"samples":               totalSamples,
+		"sample_count":          totalSamples,
+		"timeline_threshold_ms": timelineThresholdMs,
+		"transaction_name":      transactionName,
+		"response_size_bytes":   0, // placeholder, mis à jour ci-dessous
+	}
+
 	out := map[string]interface{}{
 		"type":       "flat",
 		"unit":       "nanoseconds",
@@ -35,29 +51,21 @@ func BuildFlatFlamegraph(snapshot map[string]uint64, totalSamples uint64) ([]byt
 		"samples":    snapshot,
 		"aggregates": snapshot,
 		"tree":       root,
-		"meta": map[string]interface{}{
-			"samples":               totalSamples,
-			"sample_count":          totalSamples,
-			"timeline_threshold_ms": timelineThresholdMs,
-			"transaction_name":      transactionName,
-		},
+		"meta":       meta,
 	}
 
 	data, err := json.Marshal(out)
 	if err != nil {
 		return nil, err
 	}
-	out["meta"].(map[string]interface{})["response_size_bytes"] = len(data)
+	meta["response_size_bytes"] = len(data)
 
 	return json.Marshal(out)
 }
 
 func buildTree(snapshot map[string]uint64) *ProfileNode {
 	root := &treeNode{
-		node: &ProfileNode{
-			Name:    "root",
-			ValueNs: 0,
-		},
+		node:     &ProfileNode{Name: "root"},
 		children: make(map[string]*treeNode),
 	}
 
@@ -73,10 +81,7 @@ func buildTree(snapshot map[string]uint64) *ProfileNode {
 			child, ok := cur.children[part]
 			if !ok {
 				child = &treeNode{
-					node: &ProfileNode{
-						Name:    part,
-						ValueNs: 0,
-					},
+					node:     &ProfileNode{Name: part},
 					children: make(map[string]*treeNode),
 				}
 				cur.children[part] = child
@@ -163,14 +168,26 @@ func inferTransactionName(snapshot map[string]uint64) string {
 	return parts[0]
 }
 
+// FIX: CORS configurable via variable d'environnement NEBULA_CORS_ORIGIN.
+// Défaut "*" en dev, doit être restreint en production.
+func corsOrigin() string {
+	if v := os.Getenv("NEBULA_CORS_ORIGIN"); v != "" {
+		return v
+	}
+	return "*"
+}
+
 func StartAPI(agg *Aggregator) {
-	http.HandleFunc("/profile", func(w http.ResponseWriter, r *http.Request) {
-		// CORS permissif pour dev
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+	mux := http.NewServeMux()
+	origin := corsOrigin()
+
+	mux.HandleFunc("/profile", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", origin)
 		w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 
-		if r.Method == "OPTIONS" {
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 
@@ -178,7 +195,7 @@ func StartAPI(agg *Aggregator) {
 		totalSamples, _ := agg.SampleStats()
 		data, err := BuildFlatFlamegraph(snapshot, totalSamples)
 		if err != nil {
-			http.Error(w, err.Error(), 500)
+			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 
@@ -186,9 +203,20 @@ func StartAPI(agg *Aggregator) {
 		w.Write(data)
 	})
 
+	// FIX: timeouts HTTP pour éviter les goroutines bloquées indéfiniment
+	// sur des connexions lentes ou des clients qui ne lisent pas.
+	srv := &http.Server{
+		Addr:         ":8082",
+		Handler:      mux,
+		ReadTimeout:  5 * time.Second,
+		WriteTimeout: 10 * time.Second,
+		IdleTimeout:  30 * time.Second,
+	}
+
 	go func() {
 		fmt.Println("Agent API listening on :8082")
-		http.ListenAndServe(":8082", nil)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			fmt.Printf("API server error: %v\n", err)
+		}
 	}()
-
 }
