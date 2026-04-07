@@ -9,19 +9,33 @@ import (
 func main() {
 	fmt.Println("Nebula agent starting...")
 
-	size := HeaderSize + Capacity*EventSize
+	modernSize := HeaderSize + Capacity*EventSize
+	legacySize := LegacyHeaderSize + Capacity*LegacyEventSize
+
 	agg := NewAggregator()
 	StartAPI(agg)
 
 	var ring *Ring
 	for {
-		mem, err := OpenSharedMemory("/dev/shm/nebula_shm", size)
+		var mem []byte
+		var err error
+
+		mem, err = OpenSharedMemory("/dev/shm/nebula_shm", modernSize)
+		if err != nil {
+			mem, err = OpenSharedMemory("/dev/shm/nebula_shm", legacySize)
+		}
 		if err != nil {
 			fmt.Printf("shared memory not ready (%v), retrying in 1s...\n", err)
 			time.Sleep(1 * time.Second)
 			continue
 		}
-		ring = NewRing(mem)
+
+		ring, err = NewRing(mem)
+		if err != nil {
+			fmt.Printf("invalid ring layout (%v), retrying in 1s...\n", err)
+			time.Sleep(1 * time.Second)
+			continue
+		}
 		break
 	}
 

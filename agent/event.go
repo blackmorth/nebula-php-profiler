@@ -2,10 +2,15 @@ package main
 
 import "unsafe"
 
+const (
+	StackSize       = 512
+	LegacyEventSize = 8 + 8 + StackSize
+)
+
 type NebulaEvent struct {
 	Ts        uint64
 	StackHash uint64
-	Stack     [512]byte
+	Stack     [StackSize]byte
 	Truncated uint8
 	_         [7]byte
 }
