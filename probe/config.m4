@@ -3,6 +3,6 @@ PHP_ARG_ENABLE(nebula, whether to enable nebula,
 
 if test "$PHP_NEBULA" != "no"; then
   PHP_NEW_EXTENSION(nebula,
-    nebula.c sampler.c ringbuf.c stack.c observer.c callstats_shm.c,
+    nebula.c sampler.c stack.c observer.c callstats_shm.c transport.c,
     $ext_shared)
 fi
