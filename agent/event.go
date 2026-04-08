@@ -2,28 +2,35 @@ package main
 
 import "unsafe"
 
-// NebulaEvent doit correspondre exactement à nebula_event_t en C :
-//
-//	typedef struct {
-//	    uint64_t ts;           // offset 0,  8 bytes
-//	    uint64_t stack_hash;   // offset 8,  8 bytes
-//	    char     stack[512];   // offset 16, 512 bytes
-//	    uint8_t  truncated;    // offset 528, 1 byte
-//	    // padding C : 7 bytes pour aligner à 8 → taille totale = 536
-//	} nebula_event_t;
-//
-// FIX: ajout du champ Truncated + padding explicite pour que unsafe.Sizeof
-// retourne 536 et non 528, évitant un décalage d'offset dans le ring buffer.
+/*
+ * NebulaEvent doit correspondre octet-pour-octet à nebula_event_t en C.
+ *
+ * Layout C (avec padding naturel) :
+ *   uint64_t ts             offset   0   8 bytes
+ *   uint64_t cpu_ns         offset   8   8 bytes
+ *   uint64_t stack_hash     offset  16   8 bytes
+ *   uint64_t request_id     offset  24   8 bytes
+ *   uint64_t memory_bytes   offset  32   8 bytes
+ *   uint16_t stack_depth    offset  40   2 bytes
+ *   uint8_t  truncated      offset  42   1 byte
+ *   uint8_t  _pad[5]        offset  43   5 bytes
+ *   char     uri[128]       offset  48 128 bytes
+ *   char     stack[512]     offset 176 512 bytes
+ *   total                          688 bytes
+ */
 type NebulaEvent struct {
-	Ts        uint64
-	StackHash uint64
-	Stack     [512]byte
-	Truncated uint8
-	_         [7]byte // padding d'alignement C (struct size % 8 == 0)
+	Ts          uint64
+	CpuNs       uint64
+	StackHash   uint64
+	RequestID   uint64
+	MemoryBytes uint64
+	StackDepth  uint16
+	Truncated   uint8
+	_           [5]byte // _pad
+	URI         [128]byte
+	Stack       [512]byte
 }
 
-// EventSize est calculé à la compilation depuis la struct Go.
-// Il doit valoir 536 pour correspondre à sizeof(nebula_event_t) en C.
 const EventSize = int(unsafe.Sizeof(NebulaEvent{}))
 
 func (e NebulaEvent) StackString() string {
@@ -34,7 +41,14 @@ func (e NebulaEvent) StackString() string {
 	return string(e.Stack[:n])
 }
 
-// IsTruncated indique si la probe a coupé la stack faute de place.
+func (e NebulaEvent) URIString() string {
+	n := 0
+	for n < len(e.URI) && e.URI[n] != 0 {
+		n++
+	}
+	return string(e.URI[:n])
+}
+
 func (e NebulaEvent) IsTruncated() bool {
 	return e.Truncated == 1
 }

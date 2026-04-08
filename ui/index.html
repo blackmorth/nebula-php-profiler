@@ -1,167 +1,672 @@
 <!DOCTYPE html>
-<html>
+<html lang="fr">
 <head>
     <meta charset="utf-8">
-    <title>Nebula Call Tree</title>
+    <title>Nebula Profiler</title>
     <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
     <style>
-        body { font-family: sans-serif; margin: 20px; }
-        #chart { border: 1px solid #ccc; background: #fafafa; }
-        .node-label { font-size: 12px; fill: #1f2937; }
-        .node-meta { font-size: 11px; fill: #4b5563; }
-        .link { fill: none; stroke: #9ca3af; stroke-width: 1.5px; }
+        /* ── reset & vars ────────────────────────────────────────────────── */
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+        :root {
+            --bg:       #0d0f12;
+            --surface:  #141720;
+            --surface2: #1c2030;
+            --border:   #252a3a;
+            --text:     #c9d1e3;
+            --muted:    #5a6380;
+            --accent:   #4f8ef7;
+            --hot:      #f76b4f;
+            --warm:     #f7b24f;
+            --cold:     #4fcff7;
+            --green:    #4ff7a0;
+            --mono:     'IBM Plex Mono', monospace;
+            --sans:     'IBM Plex Sans', sans-serif;
+        }
+
+        body {
+            background: var(--bg);
+            color: var(--text);
+            font-family: var(--sans);
+            font-size: 13px;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* ── topbar ──────────────────────────────────────────────────────── */
+        #topbar {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            padding: 0 20px;
+            height: 48px;
+            background: var(--surface);
+            border-bottom: 1px solid var(--border);
+            flex-shrink: 0;
+        }
+
+        #topbar .logo {
+            font-family: var(--mono);
+            font-size: 14px;
+            font-weight: 500;
+            color: var(--accent);
+            letter-spacing: 0.05em;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        #topbar .logo::before {
+            content: '';
+            width: 8px; height: 8px;
+            border-radius: 50%;
+            background: var(--accent);
+            box-shadow: 0 0 8px var(--accent);
+            animation: pulse 2s ease-in-out infinite;
+        }
+        @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+
+        #api-url {
+            font-family: var(--mono);
+            font-size: 12px;
+            background: var(--surface2);
+            border: 1px solid var(--border);
+            color: var(--text);
+            padding: 5px 10px;
+            width: 280px;
+            outline: none;
+            border-radius: 3px;
+        }
+        #api-url:focus { border-color: var(--accent); }
+
+        #load-btn {
+            font-family: var(--mono);
+            font-size: 12px;
+            background: var(--accent);
+            color: #fff;
+            border: none;
+            padding: 6px 16px;
+            cursor: pointer;
+            letter-spacing: 0.05em;
+            border-radius: 3px;
+            transition: opacity .15s;
+        }
+        #load-btn:hover { opacity: .85; }
+        #load-btn:disabled { opacity: .4; cursor: not-allowed; }
+
+        .sep { flex: 1; }
+
+        #status {
+            font-family: var(--mono);
+            font-size: 11px;
+            color: var(--muted);
+            transition: color .3s;
+        }
+        #status.ok  { color: var(--green); }
+        #status.err { color: var(--hot); }
+
+        /* ── layout ──────────────────────────────────────────────────────── */
+        #main {
+            display: flex;
+            flex: 1;
+            overflow: hidden;
+        }
+
+        /* ── sidebar ─────────────────────────────────────────────────────── */
+        #sidebar {
+            width: 260px;
+            flex-shrink: 0;
+            background: var(--surface);
+            border-right: 1px solid var(--border);
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 0;
+        }
+
+        .sidebar-section {
+            border-bottom: 1px solid var(--border);
+            padding: 14px 16px;
+        }
+
+        .sidebar-label {
+            font-family: var(--mono);
+            font-size: 10px;
+            letter-spacing: .1em;
+            color: var(--muted);
+            text-transform: uppercase;
+            margin-bottom: 10px;
+        }
+
+        .kv { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+        .kv-key { color: var(--muted); font-size: 12px; }
+        .kv-val { font-family: var(--mono); font-size: 12px; color: var(--text); }
+        .kv-val.accent { color: var(--accent); }
+        .kv-val.hot    { color: var(--hot); }
+        .kv-val.green  { color: var(--green); }
+
+        /* mini ratio bar cpu/wall */
+        .ratio-bar {
+            height: 4px;
+            background: var(--border);
+            border-radius: 2px;
+            margin: 4px 0 8px;
+            overflow: hidden;
+        }
+        .ratio-fill {
+            height: 100%;
+            border-radius: 2px;
+            transition: width .4s ease;
+        }
+
+        /* endpoint list */
+        .ep-item {
+            padding: 6px 8px;
+            border-radius: 3px;
+            cursor: pointer;
+            margin-bottom: 3px;
+            transition: background .15s;
+        }
+        .ep-item:hover { background: var(--surface2); }
+        .ep-uri { font-family: var(--mono); font-size: 11px; color: var(--accent); margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .ep-stats { font-size: 11px; color: var(--muted); }
+
+        /* ── content ─────────────────────────────────────────────────────── */
+        #content {
+            flex: 1;
+            overflow: auto;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* tabs */
+        #tabs {
+            display: flex;
+            border-bottom: 1px solid var(--border);
+            background: var(--surface);
+            flex-shrink: 0;
+        }
+        .tab {
+            font-family: var(--mono);
+            font-size: 11px;
+            letter-spacing: .05em;
+            padding: 10px 18px;
+            color: var(--muted);
+            cursor: pointer;
+            border-bottom: 2px solid transparent;
+            transition: color .15s;
+            user-select: none;
+        }
+        .tab:hover { color: var(--text); }
+        .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+        /* ── flamegraph view ─────────────────────────────────────────────── */
+        #view-flame {
+            flex: 1;
+            overflow: auto;
+            padding: 16px;
+        }
+
+        #flame-container {
+            position: relative;
+        }
+
+        /* flamegraph rows */
+        .fg-row {
+            display: flex;
+            height: 24px;
+            margin-bottom: 2px;
+            position: relative;
+        }
+
+        .fg-bar {
+            height: 100%;
+            display: flex;
+            align-items: center;
+            padding: 0 6px;
+            cursor: pointer;
+            transition: filter .1s, opacity .1s;
+            position: absolute;
+            top: 0;
+            overflow: hidden;
+            border-radius: 2px;
+            box-sizing: border-box;
+        }
+        .fg-bar:hover { filter: brightness(1.25); z-index: 10; }
+
+        .fg-label {
+            font-family: var(--mono);
+            font-size: 11px;
+            color: rgba(255,255,255,0.9);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            pointer-events: none;
+            user-select: none;
+        }
+
+        /* ── tooltip ─────────────────────────────────────────────────────── */
+        #tooltip {
+            position: fixed;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            padding: 10px 12px;
+            pointer-events: none;
+            z-index: 100;
+            min-width: 220px;
+            display: none;
+            box-shadow: 0 4px 20px rgba(0,0,0,.5);
+        }
+        #tooltip .tt-name { font-family: var(--mono); font-size: 12px; color: var(--accent); margin-bottom: 8px; word-break: break-all; }
+        #tooltip .tt-row { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 3px; }
+        #tooltip .tt-k { color: var(--muted); font-size: 11px; }
+        #tooltip .tt-v { font-family: var(--mono); font-size: 11px; color: var(--text); }
+
+        /* ── tree view ───────────────────────────────────────────────────── */
+        #view-tree {
+            flex: 1;
+            overflow: auto;
+            padding: 16px;
+        }
+        #tree-svg { display: block; }
+
+        /* ── empty state ─────────────────────────────────────────────────── */
+        #empty {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: var(--muted);
+            gap: 12px;
+        }
+        #empty .empty-icon {
+            font-size: 48px;
+            opacity: .3;
+        }
+        #empty p {
+            font-family: var(--mono);
+            font-size: 13px;
+        }
+
+        /* scrollbar */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
     </style>
 </head>
 <body>
 
-<h1>Nebula Call Tree</h1>
-<button onclick="loadProfile()">Load Profile</button>
-<div id="summary" style="margin: 10px 0; font-weight: 600;"></div>
-<svg id="chart" width="1400" height="700"></svg>
+<!-- topbar -->
+<div id="topbar">
+    <div class="logo">NEBULA</div>
+    <input id="api-url" type="text" value="http://localhost:8082/profile" spellcheck="false">
+    <button id="load-btn" onclick="loadProfile()">LOAD</button>
+    <div class="sep"></div>
+    <span id="status">—</span>
+</div>
+
+<!-- main -->
+<div id="main">
+    <!-- sidebar -->
+    <div id="sidebar">
+        <div class="sidebar-section" id="s-meta">
+            <div class="sidebar-label">Session</div>
+            <div id="meta-kvs"></div>
+        </div>
+        <div class="sidebar-section" id="s-timing">
+            <div class="sidebar-label">Timing</div>
+            <div id="timing-kvs"></div>
+        </div>
+        <div class="sidebar-section" id="s-endpoints">
+            <div class="sidebar-label">Endpoints</div>
+            <div id="ep-list"></div>
+        </div>
+    </div>
+
+    <!-- content -->
+    <div id="content">
+        <div id="tabs">
+            <div class="tab active" data-view="flame" onclick="switchTab('flame')">FLAMEGRAPH</div>
+            <div class="tab" data-view="tree" onclick="switchTab('tree')">CALL TREE</div>
+        </div>
+
+        <div id="view-flame">
+            <div id="empty">
+                <div class="empty-icon">◎</div>
+                <p>Press LOAD to fetch a profile</p>
+            </div>
+            <div id="flame-container" style="display:none"></div>
+        </div>
+
+        <div id="view-tree" style="display:none">
+            <svg id="tree-svg"></svg>
+        </div>
+    </div>
+</div>
+
+<!-- tooltip -->
+<div id="tooltip"></div>
 
 <script>
-    function formatDuration(ns) {
-        if (!Number.isFinite(ns) || ns < 0) return "0 ns";
-        if (ns < 1_000) return `${ns.toFixed(0)} ns`;
-        if (ns < 1_000_000) return `${(ns / 1_000).toFixed(2)} µs`;
-        if (ns < 1_000_000_000) return `${(ns / 1_000_000).toFixed(3)} ms`;
-        return `${(ns / 1_000_000_000).toFixed(3)} s`;
+    // ── state ─────────────────────────────────────────────────────────
+    let profileData = null;
+    let totalNs = 1;
+
+    // ── utils ─────────────────────────────────────────────────────────
+    function fmt(ns) {
+        if (!Number.isFinite(ns) || ns < 0) return '0 ns';
+        if (ns < 1e3)  return `${ns.toFixed(0)} ns`;
+        if (ns < 1e6)  return `${(ns/1e3).toFixed(1)} µs`;
+        if (ns < 1e9)  return `${(ns/1e6).toFixed(2)} ms`;
+        return `${(ns/1e9).toFixed(3)} s`;
+    }
+    function pct(ns, total) {
+        if (!total) return '0%';
+        return `${((ns/total)*100).toFixed(1)}%`;
+    }
+    function fmtMem(bytes) {
+        if (bytes < 1024)       return `${bytes} B`;
+        if (bytes < 1024*1024)  return `${(bytes/1024).toFixed(1)} KB`;
+        return `${(bytes/(1024*1024)).toFixed(2)} MB`;
     }
 
+    // ── load ──────────────────────────────────────────────────────────
     async function loadProfile() {
-        const data = await fetch("http://localhost:8082/profile").then(r => r.json());
-        if (data.tree) {
-            drawTreeProfile(data.tree, data.total_ns ?? data.tree.value_ns ?? 0, data.meta ?? null);
-            return;
+        const url   = document.getElementById('api-url').value;
+        const btn   = document.getElementById('load-btn');
+        const stat  = document.getElementById('status');
+
+        btn.disabled = true;
+        stat.className = '';
+        stat.textContent = 'loading…';
+
+        try {
+            const res  = await fetch(url);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            profileData = await res.json();
+
+            stat.className = 'ok';
+            stat.textContent = '✓ loaded';
+
+            render(profileData);
+        } catch(e) {
+            stat.className = 'err';
+            stat.textContent = `✗ ${e.message}`;
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    // ── render ────────────────────────────────────────────────────────
+    function render(data) {
+        totalNs = data.total_ns || data.tree?.value_ns || 1;
+        const meta = data.meta || {};
+        const tree = data.tree;
+        const endpoints = data.endpoints || [];
+
+        // sidebar meta
+        const cpuRatio = totalNs > 0 ? (data.total_cpu_ns || 0) / totalNs : 0;
+        const cpuPct   = (cpuRatio * 100).toFixed(1);
+
+        document.getElementById('meta-kvs').innerHTML = `
+    <div class="kv"><span class="kv-key">samples</span><span class="kv-val accent">${(meta.samples||0).toLocaleString()}</span></div>
+    <div class="kv"><span class="kv-key">window</span><span class="kv-val">${((meta.window_ms||0)/1000).toFixed(1)} s</span></div>
+    <div class="kv"><span class="kv-key">dropped</span><span class="kv-val ${(meta.dropped_events||0)>0?'hot':'green'}">${meta.dropped_events||0} (${(meta.drop_rate_pct||0).toFixed(1)}%)</span></div>
+    <div class="kv"><span class="kv-key">transaction</span><span class="kv-val accent">${meta.transaction_name||'—'}</span></div>
+  `;
+
+        document.getElementById('timing-kvs').innerHTML = `
+    <div class="kv"><span class="kv-key">wall total</span><span class="kv-val accent">${fmt(totalNs)}</span></div>
+    <div class="kv"><span class="kv-key">cpu total</span><span class="kv-val">${fmt(data.total_cpu_ns||0)}</span></div>
+    <div class="kv"><span class="kv-key">cpu / wall</span><span class="kv-val ${cpuRatio>.6?'hot':cpuRatio>.3?'warm':'cold'}">${cpuPct}%</span></div>
+    <div class="ratio-bar"><div class="ratio-fill" style="width:${cpuPct}%;background:${cpuRatio>.6?'var(--hot)':cpuRatio>.3?'var(--warm)':'var(--cold)'}"></div></div>
+    <div class="kv" style="margin-top:2px"><span class="kv-key" style="font-size:10px;color:var(--muted)">
+      ${cpuRatio>.6?'CPU-bound':'cpuRatio>.3?mixed:I/O-bound'}
+    </span></div>
+  `;
+
+        // endpoints
+        const epHtml = endpoints.length
+            ? endpoints.map(ep => `
+        <div class="ep-item">
+          <div class="ep-uri" title="${ep.uri}">${ep.uri}</div>
+          <div class="ep-stats">${ep.request_count} req · avg ${ep.avg_wall_ms.toFixed(1)} ms wall · ${ep.avg_cpu_ms.toFixed(1)} ms cpu · ${ep.peak_memory_mb.toFixed(1)} MB</div>
+        </div>`).join('')
+            : '<div style="color:var(--muted);font-size:11px">No endpoint data yet</div>';
+        document.getElementById('ep-list').innerHTML = epHtml;
+
+        // flamegraph
+        document.getElementById('empty').style.display = 'none';
+        document.getElementById('flame-container').style.display = 'block';
+        drawFlamegraph(tree, totalNs);
+
+        // tree (lazy — drawn on tab switch)
+        if (document.querySelector('.tab[data-view="tree"]').classList.contains('active')) {
+            drawCallTree(tree, totalNs);
+        }
+    }
+
+    // ── tab switch ────────────────────────────────────────────────────
+    function switchTab(view) {
+        document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === view));
+        document.getElementById('view-flame').style.display = view === 'flame' ? 'flex' : 'none';
+        document.getElementById('view-tree').style.display  = view === 'tree'  ? 'block' : 'none';
+        if (view === 'tree' && profileData) drawCallTree(profileData.tree, totalNs);
+    }
+
+    // ── tooltip ───────────────────────────────────────────────────────
+    const tt = document.getElementById('tooltip');
+    function showTT(e, node) {
+        const wallPct = pct(node.value_ns, totalNs);
+        const cpuPct2 = node.cpu_ns > 0 ? pct(node.cpu_ns, totalNs) : null;
+        const ratio   = node.value_ns > 0 ? ((node.cpu_ns||0)/node.value_ns*100).toFixed(0) : 0;
+        const ioCpu   = ratio > 60 ? 'CPU-bound' : ratio > 30 ? 'mixed' : 'I/O-bound';
+
+        tt.innerHTML = `
+    <div class="tt-name">${node.name}</div>
+    <div class="tt-row"><span class="tt-k">wall (total)</span><span class="tt-v">${fmt(node.value_ns)} · ${wallPct}</span></div>
+    <div class="tt-row"><span class="tt-k">wall (self)</span><span class="tt-v">${fmt(node.self_ns||0)}</span></div>
+    ${cpuPct2 ? `<div class="tt-row"><span class="tt-k">cpu (total)</span><span class="tt-v">${fmt(node.cpu_ns)} · ${cpuPct2}</span></div>` : ''}
+    ${node.self_cpu_ns ? `<div class="tt-row"><span class="tt-k">cpu (self)</span><span class="tt-v">${fmt(node.self_cpu_ns)}</span></div>` : ''}
+    ${node.mem_peak_bytes ? `<div class="tt-row"><span class="tt-k">mem peak</span><span class="tt-v">${fmtMem(node.mem_peak_bytes)}</span></div>` : ''}
+    <div class="tt-row" style="margin-top:4px"><span class="tt-k">cpu/wall</span><span class="tt-v">${ratio}% — ${ioCpu}</span></div>
+  `;
+        tt.style.display = 'block';
+        moveTT(e);
+    }
+    function moveTT(e) {
+        const x = e.clientX + 14, y = e.clientY - 10;
+        const w = tt.offsetWidth, h = tt.offsetHeight;
+        tt.style.left = `${Math.min(x, window.innerWidth  - w - 8)}px`;
+        tt.style.top  = `${Math.min(y, window.innerHeight - h - 8)}px`;
+    }
+    function hideTT() { tt.style.display = 'none'; }
+
+    // ── flamegraph ────────────────────────────────────────────────────
+    // Rendu en HTML divs (plus fluide que SVG pour beaucoup de barres)
+    function drawFlamegraph(tree, totalNs) {
+        const container = document.getElementById('flame-container');
+        container.innerHTML = '';
+
+        // palette : couleur selon profondeur + ratio cpu/wall
+        function barColor(depth, node) {
+            const ratio = node.value_ns > 0 ? (node.cpu_ns||0)/node.value_ns : 0;
+            // interpoler entre cold (I/O) et hot (CPU) selon le ratio
+            // hsl: cold=200°, warm=40°, hot=15°
+            const hue = 200 - ratio * 185;
+            const sat = 55 + ratio * 20;
+            const lit = 38 + (depth % 3) * 4;
+            return `hsl(${hue},${sat}%,${lit}%)`;
         }
 
-        const samples = data.samples ?? data.aggregates ?? {};
-        drawFlatFlamegraph(samples);
-    }
+        const CONTAINER_W = container.parentElement.clientWidth - 32;
+        const ROW_H = 24;
+        const ROW_GAP = 2;
 
-    function drawFlatFlamegraph(samples) {
-        const svg = d3.select("#chart");
-        svg.selectAll("*").remove();
-        d3.select("#summary").text("Flat mode (tree unavailable)");
+        // BFS pour aplatir l'arbre en niveaux
+        let rows = [];
+        function flatten(node, depth, xStart, xWidth) {
+            rows.push({ node, depth, xStart, xWidth });
+            if (!node.children) return;
+            let cx = xStart;
+            for (const child of node.children) {
+                const cw = xWidth * (child.value_ns / node.value_ns);
+                if (cw > 1) flatten(child, depth+1, cx, cw);
+                cx += cw;
+            }
+        }
+        flatten(tree, 0, 0, CONTAINER_W);
 
-        const entries = Object.entries(samples).map(([name, value]) => ({ name, value }));
-        const total = d3.sum(entries, d => d.value);
+        const maxDepth = Math.max(...rows.map(r => r.depth));
 
-        let x = 0;
-        const height = 40;
+        rows.forEach(({node, depth, xStart, xWidth}) => {
+            const row = document.createElement('div');
+            row.className = 'fg-row';
+            row.style.height = ROW_H + 'px';
+            row.style.top    = (depth * (ROW_H + ROW_GAP)) + 'px';
+            row.style.position = 'absolute';
+            row.style.width  = CONTAINER_W + 'px';
 
-        entries.forEach((d, i) => {
-            const width = (d.value / total) * 1200;
+            const bar = document.createElement('div');
+            bar.className = 'fg-bar';
+            bar.style.left       = xStart + 'px';
+            bar.style.width      = Math.max(xWidth - 1, 0) + 'px';
+            bar.style.background = barColor(depth, node);
 
-            const g = svg.append("g")
-                .attr("class", "bar")
-                .attr("transform", `translate(${x}, ${i * height})`);
+            const label = document.createElement('div');
+            label.className = 'fg-label';
 
-            g.append("rect")
-                .attr("width", width)
-                .attr("height", height - 5)
-                .attr("fill", d3.schemeCategory10[i % 10]);
+            // Label intelligent : nom + wall si assez large
+            const wallStr = fmt(node.value_ns);
+            const pctStr  = pct(node.value_ns, totalNs);
+            if (xWidth > 120) label.textContent = `${node.name}  ${wallStr} · ${pctStr}`;
+            else if (xWidth > 50) label.textContent = node.name;
+            else label.textContent = '';
 
-            g.append("text")
-                .attr("x", 5)
-                .attr("y", 20)
-                .text(`${d.name} (${d.value})`);
-
-            x += 0; // pas de décalage horizontal, c’est un flamegraph plat vertical
+            bar.appendChild(label);
+            bar.addEventListener('mousemove', e => { showTT(e, node); e.stopPropagation(); });
+            bar.addEventListener('mouseleave', hideTT);
+            row.appendChild(bar);
+            container.appendChild(row);
         });
 
-        svg.attr("height", entries.length * height);
+        container.style.position = 'relative';
+        container.style.width    = CONTAINER_W + 'px';
+        container.style.height   = ((maxDepth + 1) * (ROW_H + ROW_GAP)) + 'px';
     }
 
-    function drawTreeProfile(tree, totalNs, meta) {
-        const svg = d3.select("#chart");
-        svg.selectAll("*").remove();
-        const summary = d3.select("#summary");
+    // ── call tree (D3) ────────────────────────────────────────────────
+    function drawCallTree(tree, totalNs) {
+        const svg = d3.select('#tree-svg');
+        svg.selectAll('*').remove();
 
-        const total = totalNs || tree.value_ns || 1;
-        const details = [];
-        if (meta?.samples !== undefined) details.push(`Samples: ${meta.samples}`);
-        if (meta?.response_size_bytes !== undefined) details.push(`Response size: ${(meta.response_size_bytes / 1024).toFixed(3)} kB`);
-        if (meta?.timeline_threshold_ms !== undefined) details.push(`Timeline threshold: ${meta.timeline_threshold_ms} ms`);
-        if (meta?.transaction_name) details.push(`Transaction Name: ${meta.transaction_name}`);
-        summary.text(`Total sampled wall time: ${formatDuration(total)}${details.length ? " — " + details.join(", ") : ""}`);
-
+        const W_NODE = 200, H_NODE = 80;
         const hierarchy = d3.hierarchy(tree, d => d.children || []);
-        const root = d3.tree().nodeSize([220, 90])(hierarchy);
+        const layout    = d3.tree().nodeSize([W_NODE + 24, H_NODE + 32])(hierarchy);
 
-        let minX = Infinity;
-        let maxX = -Infinity;
-        let maxY = -Infinity;
-        root.each(d => {
+        let minX = Infinity, maxX = -Infinity, maxY = -Infinity;
+        layout.each(d => {
             if (d.x < minX) minX = d.x;
             if (d.x > maxX) maxX = d.x;
             if (d.y > maxY) maxY = d.y;
         });
 
-        const width = Math.max(1400, (maxX - minX) + 240);
-        const height = Math.max(700, maxY + 220);
-        svg.attr("width", width).attr("height", height);
+        const svgW = Math.max(900, maxX - minX + W_NODE + 40);
+        const svgH = maxY + H_NODE + 60;
+        const tx   = 20 - minX + W_NODE / 2;
 
-        const g = svg.append("g").attr("transform", `translate(${120 - minX}, 60)`);
+        svg.attr('width', svgW).attr('height', svgH);
 
-        svg.append("defs")
-            .append("marker")
-            .attr("id", "arrow")
-            .attr("viewBox", "0 -5 10 10")
-            .attr("refX", 10)
-            .attr("refY", 0)
-            .attr("markerWidth", 6)
-            .attr("markerHeight", 6)
-            .attr("orient", "auto")
-            .append("path")
-            .attr("d", "M0,-5L10,0L0,5")
-            .attr("fill", "#9ca3af");
+        const g = svg.append('g').attr('transform', `translate(${tx},30)`);
 
-        const linkGen = d3.linkVertical().x(d => d.x).y(d => d.y);
-        g.selectAll(".link")
-            .data(root.links())
-            .enter()
-            .append("path")
-            .attr("class", "link")
-            .attr("marker-end", "url(#arrow)")
-            .attr("d", linkGen);
+        // liens
+        g.selectAll('.link')
+            .data(layout.links())
+            .enter().append('path')
+            .attr('class', 'link')
+            .attr('fill', 'none')
+            .attr('stroke', 'var(--border)')
+            .attr('stroke-width', 1.5)
+            .attr('d', d3.linkVertical().x(d => d.x).y(d => d.y));
 
-        const nodes = g.selectAll(".node")
-            .data(root.descendants())
-            .enter()
-            .append("g")
-            .attr("class", "node")
-            .attr("transform", d => `translate(${d.x},${d.y})`);
+        // noeuds
+        const nodes = g.selectAll('.node')
+            .data(layout.descendants())
+            .enter().append('g')
+            .attr('transform', d => `translate(${d.x},${d.y})`);
 
-        nodes.append("circle")
-            .attr("r", d => d.depth === 0 ? 6 : 5)
-            .attr("fill", d => d.depth === 0 ? "#2563eb" : "#0ea5e9");
+        // card
+        nodes.append('rect')
+            .attr('x', -W_NODE/2).attr('y', -28)
+            .attr('width', W_NODE).attr('height', H_NODE)
+            .attr('fill', 'var(--surface2)')
+            .attr('stroke', d => d.depth === 0 ? 'var(--accent)' : 'var(--border)')
+            .attr('stroke-width', d => d.depth === 0 ? 1.5 : 1)
+            .attr('rx', 3);
 
-        nodes.append("title")
+        // barre cpu/wall en bas de la card
+        nodes.append('rect')
+            .attr('x', -W_NODE/2).attr('y', H_NODE - 28 - 4)
+            .attr('width', d => {
+                const r = d.data.value_ns > 0 ? (d.data.cpu_ns||0)/d.data.value_ns : 0;
+                return W_NODE * r;
+            })
+            .attr('height', 3)
+            .attr('fill', d => {
+                const r = d.data.value_ns > 0 ? (d.data.cpu_ns||0)/d.data.value_ns : 0;
+                return r > .6 ? 'var(--hot)' : r > .3 ? 'var(--warm)' : 'var(--cold)';
+            })
+            .attr('rx', 1);
+
+        // nom de la fonction
+        nodes.append('text')
+            .attr('y', -10).attr('text-anchor', 'middle')
+            .attr('font-family', 'IBM Plex Mono, monospace')
+            .attr('font-size', 11)
+            .attr('fill', 'var(--accent)')
             .text(d => {
-                const ns = d.data.value_ns || 0;
-                const selfNs = d.data.self_ns || 0;
-                const pct = total > 0 ? (ns / total) * 100 : 0;
-                return `${d.data.name}\nTotal: ${formatDuration(ns)} (${pct.toFixed(2)}%)\nSelf: ${formatDuration(selfNs)}`;
+                const n = d.data.name;
+                return n.length > 24 ? n.slice(0,22)+'…' : n;
             });
 
-        nodes.append("text")
-            .attr("class", "node-label")
-            .attr("dy", "-0.4em")
-            .attr("x", 10)
-            .text(d => d.data.name);
+        // wall time
+        nodes.append('text')
+            .attr('y', 8).attr('text-anchor', 'middle')
+            .attr('font-family', 'IBM Plex Mono, monospace')
+            .attr('font-size', 12)
+            .attr('fill', 'var(--text)')
+            .text(d => `${fmt(d.data.value_ns)}  ${pct(d.data.value_ns, totalNs)}`);
 
-        nodes.append("text")
-            .attr("class", "node-meta")
-            .attr("dy", "0.9em")
-            .attr("x", 10)
+        // self + cpu
+        nodes.append('text')
+            .attr('y', 24).attr('text-anchor', 'middle')
+            .attr('font-size', 10)
+            .attr('fill', 'var(--muted)')
             .text(d => {
-                const ns = d.data.value_ns || 0;
-                const pct = total > 0 ? (ns / total) * 100 : 0;
-                return `${formatDuration(ns)} • ${pct.toFixed(2)}%`;
+                const self = d.data.self_ns > 0 ? `self ${fmt(d.data.self_ns)}` : '';
+                const cpu  = d.data.cpu_ns  > 0 ? `cpu ${fmt(d.data.cpu_ns)}`  : '';
+                return [self, cpu].filter(Boolean).join('  ·  ');
             });
+
+        // mémoire peak si dispo
+        nodes.append('text')
+            .attr('y', 38).attr('text-anchor', 'middle')
+            .attr('font-size', 10)
+            .attr('fill', 'var(--muted)')
+            .text(d => d.data.mem_peak_bytes > 0 ? `⬡ ${fmtMem(d.data.mem_peak_bytes)}` : '');
+
+        // hover tooltip
+        nodes.on('mousemove', (e, d) => showTT(e, d.data))
+            .on('mouseleave', hideTT);
     }
-</script>
 
+    document.addEventListener('mousemove', e => {
+        if (tt.style.display !== 'none') moveTT(e);
+    });
+</script>
 </body>
 </html>
