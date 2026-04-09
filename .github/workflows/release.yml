@@ -203,32 +203,33 @@ jobs:
           ARCH="${{ matrix.arch }}"
           RPM_ARCH=$([ "$ARCH" = "amd64" ] && echo "x86_64" || echo "aarch64")
           DATE=$(date "+%a %b %d %Y")
-          
+
           mkdir -p ~/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
           SRC=~/rpmbuild/SOURCES/nebula-${V}
           mkdir -p "${SRC}"
-          
+
           cp dist/nebula-agent-linux-${ARCH}  "${SRC}/nebula-agent"
           chmod +x                             "${SRC}/nebula-agent"
           cp dist/nebula-php*.so               "${SRC}/"
           cp ui/index.html                     "${SRC}/nebula-ui.html"
           cp probe/nebula.ini                  "${SRC}/"
           cp packaging/nebula-agent.service    "${SRC}/"
-          
+
           tar -czf ~/rpmbuild/SOURCES/nebula-${V}.tar.gz \
             -C ~/rpmbuild/SOURCES nebula-${V}
-          
+
           sed \
             -e "s/__VERSION__/${V}/g" \
             -e "s/__ARCH__/${RPM_ARCH}/g" \
             -e "s/__DATE__/${DATE}/g" \
             packaging/nebula.spec.tpl \
             > ~/rpmbuild/SPECS/nebula.spec
-          
+
           rpmbuild \
             --define "_topdir ${HOME}/rpmbuild" \
+            --target ${RPM_ARCH} \
             -bb ~/rpmbuild/SPECS/nebula.spec
-          
+
           find ~/rpmbuild/RPMS -name "*.rpm" \
             -exec cp {} packages/ \;
           echo "✓ .rpm"
