@@ -57,6 +57,7 @@ jobs:
         run: |
           docker build \
             --build-arg PHP_VERSION=${{ matrix.php }}-cli \
+            --build-arg PROFILE_NAME=php${{ matrix.php }} \
             -f probe/Dockerfile \
             -t nebula-probe-ci:${{ matrix.php }} \
             .

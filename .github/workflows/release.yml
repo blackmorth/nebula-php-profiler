@@ -36,7 +36,7 @@ jobs:
           
           docker build \
             --build-arg PHP_VERSION=${PHP_VERSION}-cli \
-            --build-arg PROFILE_NAME=php${PHP_SHORT} \
+            --build-arg PROFILE_NAME=${PROFILE_NAME} \
             -f probe/Dockerfile \
             -t nebula-probe:${PHP_SHORT} \
             .
