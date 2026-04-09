@@ -128,7 +128,7 @@ func dropRate(samples, dropped uint64) float64 {
 	return 0
 }
 
-func StartAPI(agg *Aggregator, ring *Ring, callStore *CallStatsStore) {
+func StartAPI(agg *Aggregator, listener *Listener, callStore *CallStatsStore) {
 	mux := http.NewServeMux()
 	origin := corsOrigin()
 

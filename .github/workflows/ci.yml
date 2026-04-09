@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+
+  # ── Lint et build de l'agent Go ──────────────────────────────────
+  agent:
+    name: Agent Go
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: true
+          cache-dependency-path: agent/go.sum
+
+      - name: go vet
+        working-directory: agent
+        run: go vet ./...
+
+      - name: Build (amd64)
+        working-directory: agent
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: amd64
+        run: go build -o /dev/null .
+
+      - name: Build (arm64)
+        working-directory: agent
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: arm64
+        run: go build -o /dev/null .
+
+  # ── Build probe PHP (smoke test sur 8.2) ────────────────────────
+  probe:
+    name: Probe PHP ${{ matrix.php }}
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ["8.2", "8.3"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build probe
+        run: |
+          docker build \
+            --build-arg PHP_VERSION=${{ matrix.php }}-cli \
+            -f probe/Dockerfile \
+            -t nebula-probe-ci:${{ matrix.php }} \
+            .
+          echo "✓ probe PHP ${{ matrix.php }} compilée"

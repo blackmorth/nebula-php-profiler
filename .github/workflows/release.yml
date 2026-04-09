@@ -1,0 +1,311 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+env:
+  # PHP versions à builder. Ajouter/retirer selon besoin.
+  PHP_VERSIONS: '["8.1","8.2","8.3","8.4"]'
+
+jobs:
+
+  # ── 1. Probes PHP ──────────────────────────────────────────────────
+  build-probe:
+    name: Probe PHP ${{ matrix.php }}
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ["8.1", "8.2", "8.3", "8.4"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build probe
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+          PROFILE_NAME: php${{ matrix.php }}
+        run: |
+          PHP_SHORT=$(echo "$PHP_VERSION" | tr -d '.')
+          mkdir -p dist
+          
+          docker build \
+            --build-arg PHP_VERSION=${PHP_VERSION}-cli \
+            --build-arg PROFILE_NAME=php${PHP_SHORT} \
+            -f probe/Dockerfile \
+            -t nebula-probe:${PHP_SHORT} \
+            .
+          
+          cid=$(docker create nebula-probe:${PHP_SHORT})
+          docker cp "${cid}:/artifacts/." dist/
+          docker rm "${cid}" > /dev/null
+          
+          # Normaliser le nom : nebula-phpXY.so
+          find dist/ -name "*.so" | while read f; do
+            mv "$f" "dist/nebula-php${PHP_SHORT}.so"
+          done
+          
+          echo "Artifact:"
+          ls -lh dist/nebula-php${PHP_SHORT}.so
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-php${{ matrix.php }}
+          path: dist/nebula-php*.so
+          retention-days: 1
+
+  # ── 2. Agent Go ────────────────────────────────────────────────────
+  build-agent:
+    name: Agent (${{ matrix.arch }})
+    runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: true
+          cache-dependency-path: agent/go.sum
+
+      - name: Build
+        working-directory: agent
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p ../dist
+          go build \
+            -trimpath \
+            -ldflags="-s -w -X main.Version=${GITHUB_REF_NAME}" \
+            -o ../dist/nebula-agent-linux-${{ matrix.arch }} \
+            .
+          echo "Binary:"
+          ls -lh ../dist/nebula-agent-linux-${{ matrix.arch }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-${{ matrix.arch }}
+          path: dist/nebula-agent-linux-${{ matrix.arch }}
+          retention-days: 1
+
+  # ── 3. Packaging ───────────────────────────────────────────────────
+  package:
+    name: Package (${{ matrix.arch }})
+    needs: [build-probe, build-agent]
+    runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set VERSION
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_ENV
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: probe-php*
+          path: dist/
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: agent-${{ matrix.arch }}
+          path: dist/
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            rpm fakeroot dpkg-dev
+
+      # ── tar.gz ──────────────────────────────────────────────────
+      - name: tar.gz
+        run: |
+          mkdir -p packages
+          cp ui/index.html dist/nebula-ui.html
+          
+          tar -czf \
+            packages/nebula-${{ env.VERSION }}-linux-${{ matrix.arch }}.tar.gz \
+            -C dist .
+          
+          echo "✓ tar.gz"
+
+      # ── .deb ────────────────────────────────────────────────────
+      - name: .deb
+        run: |
+          V="${{ env.VERSION }}"
+          ARCH="${{ matrix.arch }}"
+          ROOT="$(pwd)/pkg-deb"
+          
+          # Arborescence
+          install -dm755 \
+            "${ROOT}/DEBIAN" \
+            "${ROOT}/usr/local/bin" \
+            "${ROOT}/usr/share/nebula" \
+            "${ROOT}/usr/share/doc/nebula" \
+            "${ROOT}/lib/systemd/system" \
+            "${ROOT}/etc/nebula"
+          
+          # Fichiers
+          install -m755 dist/nebula-agent-linux-${ARCH}        "${ROOT}/usr/local/bin/nebula-agent"
+          install -m644 ui/index.html                          "${ROOT}/usr/share/nebula/index.html"
+          install -m644 probe/nebula.ini                       "${ROOT}/etc/nebula/nebula.ini.example"
+          install -m644 packaging/nebula-agent.service         "${ROOT}/lib/systemd/system/nebula-agent.service"
+          install -m644 packaging/copyright                    "${ROOT}/usr/share/doc/nebula/copyright"
+          
+          for so in dist/nebula-php*.so; do
+            install -m644 "$so" "${ROOT}/usr/share/nebula/$(basename $so)"
+          done
+          
+          # Scripts
+          install -m755 packaging/deb/postinst "${ROOT}/DEBIAN/postinst"
+          install -m755 packaging/deb/prerm    "${ROOT}/DEBIAN/prerm"
+          install -m755 packaging/deb/postrm   "${ROOT}/DEBIAN/postrm"
+          
+          # control
+          SIZE=$(du -sk "${ROOT}" | cut -f1)
+          cat > "${ROOT}/DEBIAN/control" << CTRL
+          Package: nebula-profiler
+          Version: ${V}
+          Architecture: ${ARCH}
+          Maintainer: Nebula <nebula@example.com>
+          Installed-Size: ${SIZE}
+          Depends: adduser
+          Recommends: php8.2-fpm | php8.3-fpm | php8.1-fpm | php8.4-fpm
+          Section: devel
+          Priority: optional
+          Homepage: https://github.com/${{ github.repository }}
+          Description: PHP sampling profiler — agent + probe + UI
+           Nebula profiles PHP applications with near-zero overhead using
+           wall-time sampling and the Zend Observer API (PHP 8.0+).
+          CTRL
+          
+          fakeroot dpkg-deb --build "${ROOT}" \
+            "packages/nebula-profiler_${V}_${ARCH}.deb"
+          echo "✓ .deb"
+
+      # ── .rpm ────────────────────────────────────────────────────
+      - name: .rpm
+        run: |
+          V="${{ env.VERSION }}"
+          ARCH="${{ matrix.arch }}"
+          RPM_ARCH=$([ "$ARCH" = "amd64" ] && echo "x86_64" || echo "aarch64")
+          DATE=$(date "+%a %b %d %Y")
+          
+          mkdir -p ~/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          SRC=~/rpmbuild/SOURCES/nebula-${V}
+          mkdir -p "${SRC}"
+          
+          cp dist/nebula-agent-linux-${ARCH}  "${SRC}/nebula-agent"
+          chmod +x                             "${SRC}/nebula-agent"
+          cp dist/nebula-php*.so               "${SRC}/"
+          cp ui/index.html                     "${SRC}/nebula-ui.html"
+          cp probe/nebula.ini                  "${SRC}/"
+          cp packaging/nebula-agent.service    "${SRC}/"
+          
+          tar -czf ~/rpmbuild/SOURCES/nebula-${V}.tar.gz \
+            -C ~/rpmbuild/SOURCES nebula-${V}
+          
+          sed \
+            -e "s/__VERSION__/${V}/g" \
+            -e "s/__ARCH__/${RPM_ARCH}/g" \
+            -e "s/__DATE__/${DATE}/g" \
+            packaging/nebula.spec.tpl \
+            > ~/rpmbuild/SPECS/nebula.spec
+          
+          rpmbuild \
+            --define "_topdir ${HOME}/rpmbuild" \
+            --target "${RPM_ARCH}-linux" \
+            -bb ~/rpmbuild/SPECS/nebula.spec
+          
+          find ~/rpmbuild/RPMS -name "*.rpm" \
+            -exec cp {} packages/ \;
+          echo "✓ .rpm"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.arch }}
+          path: packages/
+          retention-days: 1
+
+  # ── 4. GitHub Release ──────────────────────────────────────────────
+  release:
+    name: GitHub Release
+    needs: [package]
+    runs-on: ubuntu-22.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set VERSION
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_ENV
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packages-*
+          path: release/
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: release
+        run: sha256sum * > SHA256SUMS && cat SHA256SUMS
+
+      - name: Release notes
+        run: |
+          cat > notes.md << 'MD'
+          ## Installation
+
+          **Debian / Ubuntu (amd64)**
+          ```bash
+          sudo dpkg -i nebula-profiler_${{ env.VERSION }}_amd64.deb
+          ```
+
+          **RHEL / CentOS / Fedora (x86_64)**
+          ```bash
+          sudo rpm -ivh nebula-profiler-${{ env.VERSION }}-1.x86_64.rpm
+          ```
+
+          **Tarball universel**
+          ```bash
+          tar xzf nebula-${{ env.VERSION }}-linux-amd64.tar.gz
+          ```
+
+          Après installation, l'agent démarre automatiquement sur `:8082`.
+
+          **Activer la probe PHP** (adapter la version) :
+          ```bash
+          sudo cp /usr/share/nebula/nebula-php82.so \
+              $(php-config --extension-dir)/nebula.so
+          echo 'extension=nebula.so' | \
+              sudo tee /etc/php/8.2/mods-available/nebula.ini
+          sudo phpenmod nebula
+          sudo systemctl restart php8.2-fpm
+          ```
+
+          **Déclencher un profil** :
+          ```bash
+          curl -H 'X-Nebula-Profile: 1' http://votre-app.local/
+          ```
+
+          Ouvrir `/usr/share/nebula/index.html` dans le navigateur.
+          MD
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Nebula ${{ env.VERSION }}"
+          body_path: notes.md
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: release/*
