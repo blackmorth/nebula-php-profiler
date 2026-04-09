@@ -227,7 +227,6 @@ jobs:
           
           rpmbuild \
             --define "_topdir ${HOME}/rpmbuild" \
-            --target "${RPM_ARCH}-linux" \
             -bb ~/rpmbuild/SPECS/nebula.spec
           
           find ~/rpmbuild/RPMS -name "*.rpm" \

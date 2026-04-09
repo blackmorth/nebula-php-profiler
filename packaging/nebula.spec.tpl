@@ -5,7 +5,7 @@ Summary:        PHP sampling profiler — agent + probe + UI
 License:        MIT
 URL:            https://github.com/yourorg/nebula
 Source0:        nebula-__VERSION__.tar.gz
-BuildArch:      %{_target_cpu}
+BuildArch:      __ARCH__
 
 # Pas de dépendances binaires — l'extension PHP est installée manuellement
 # car le nom du paquet php-devel varie selon la distro et la version PHP.
