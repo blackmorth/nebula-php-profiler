@@ -1,6 +1,7 @@
 ARG PHP_VERSION=8.2-cli
 FROM php:${PHP_VERSION}
 
+ARG PROFILE_NAME
 ENV PROFILE_NAME=${PROFILE_NAME}
 
 RUN apt-get update \
@@ -14,6 +15,5 @@ COPY probe/ ./
 
 RUN phpize \
     && ./configure --enable-nebula \
-    && make -j"$(nproc)"
-
-CMD ["bash", "-lc", "cp modules/nebula.so /artifacts/nebula-${PROFILE_NAME}.so && ls -lh /artifacts"]
+    && make -j"$(nproc)" \
+    && cp modules/nebula.so /artifacts/nebula-${PROFILE_NAME}.so
