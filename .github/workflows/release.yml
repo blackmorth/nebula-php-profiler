@@ -28,6 +28,7 @@ jobs:
 
       - name: Build probe
         env:
+          PHP_VERSION: ${{ matrix.php }}
           PROFILE_NAME: php${{ matrix.php }}
         run: |
           PHP_SHORT=$(echo "$PHP_VERSION" | tr -d '.')
