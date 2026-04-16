@@ -6,8 +6,9 @@ services:
     build:
       context: .
       dockerfile: agent/Dockerfile
-    ipc: host
     restart: unless-stopped
+    volumes:
+      - nebula-sock:/run/nebula
     ports:
       - "8082:8082"
     networks:
@@ -44,11 +45,11 @@ services:
   php:
     image: php:8.2-fpm
     container_name: nebula-php
-    ipc: host
     volumes:
       - ./dist/nebula-php82.so:/usr/local/lib/php/extensions/no-debug-non-zts-20220829/nebula.so
       - ./probe/nebula.ini:/usr/local/etc/php/conf.d/nebula.ini
       - ./app:/var/www/html
+      - nebula-sock:/run/nebula
     environment:
       - NEBULA_PROFILE=1
     networks:
@@ -74,12 +75,13 @@ services:
       - nebula-net
 
   # ---------------------------------------------------------
-  # 6. Debug container (pour /dev/shm)
+  # 6. Debug container (pour inspecter /run/nebula)
   # ---------------------------------------------------------
   debug:
     image: debian:12-slim
     container_name: nebula-debug
-    ipc: host
+    volumes:
+      - nebula-sock:/run/nebula
     command: ["sleep", "infinity"]
     networks:
       - nebula-net
@@ -87,3 +89,6 @@ services:
 networks:
   nebula-net:
     driver: bridge
+
+volumes:
+  nebula-sock:

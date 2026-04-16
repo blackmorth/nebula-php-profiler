@@ -10,10 +10,10 @@ Nebula profile vos applications PHP en production ou en développement **sans mo
 Votre app PHP
   └─ nebula.so (extension C)
         └─ échantillonne la callstack toutes les 1ms
-        └─ écrit dans /dev/shm/nebula_shm (mémoire partagée)
+        └─ envoie les échantillons sur un socket Unix (`/run/nebula/nebula.sock`)
 
 nebula-agent (binaire Go, tourne en fond)
-  └─ lit /dev/shm/nebula_shm
+  └─ lit le socket Unix `/run/nebula/nebula.sock`
   └─ agrège les stacks
   └─ expose http://localhost:8082/profile
 
@@ -240,14 +240,14 @@ packages/       Packages finaux .tar.gz / .rpm (gitignored)
 | `php -m` ne liste pas nebula | `php --ini` pour trouver le bon php.ini ; vérifier que `extension_dir` pointe vers le bon dossier |
 | L'UI reste vide | `curl localhost:8082/profile` — si erreur de connexion, l'agent n'est pas démarré |
 | Pas de données dans le profil | Les requêtes ont-elles le header `X-Nebula-Profile: 1` ? Vérifier avec `curl -v` |
-| `/dev/shm/nebula_shm` absent | La probe ne s'est pas initialisée — vérifier les logs PHP-FPM (`/var/log/php8.2-fpm.log`) |
+| `/run/nebula/nebula.sock` absent | L'agent n'a pas créé le socket — vérifier ses logs puis la conf `nebula.socket_path` |
 | Agent refuse de démarrer | `journalctl -u nebula-agent -n 50` |
 
 ---
 
 ## Limitations connues
 
-- La probe est **Linux uniquement** (utilise `shm_open` + `mmap` POSIX).
+- La probe est **Linux uniquement** (utilise les sockets Unix pour transporter les échantillons).
 - Le profiling est par **wall time**, pas CPU time — les attentes I/O apparaissent dans le profil.
 - Les stacks PHP dépassant ~60 frames sont tronquées (marquées `[truncated]` dans l'UI).
-- Un seul agent par machine (le shm est global au process PHP).
+- Un seul agent par instance de socket (par défaut `/run/nebula/nebula.sock`).
