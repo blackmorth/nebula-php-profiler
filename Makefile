@@ -11,7 +11,7 @@ GOOS      ?= linux
 PROBE_DIR  := probe
 AGENT_DIR  := agent
 
-.PHONY: help probe-php82 probe-php83 probe-all agent-binary \
+.PHONY: help probe-php82 probe-php83 probe-php84 probe-php85 probe-all agent-binary \
         package package-tar package-rpm clean dev-up dev-down
 
 # ─────────────────────────────────────────────
@@ -22,7 +22,9 @@ help:
 	@echo "  Build"
 	@echo "    make probe-php82        Compiler la probe pour PHP 8.2  → dist/"
 	@echo "    make probe-php83        Compiler la probe pour PHP 8.3  → dist/"
-	@echo "    make probe-all          Compiler PHP 8.2 + 8.3"
+	@echo "    make probe-php84        Compiler la probe pour PHP 8.4  → dist/"
+	@echo "    make probe-php85        Compiler la probe pour PHP 8.5  → dist/"
+	@echo "    make probe-all          Compiler PHP 8.2 + 8.3 + 8.4 + 8.5"
 	@echo "    make agent-binary       Compiler le binaire agent Go    → dist/"
 	@echo ""
 	@echo "  Packaging"
@@ -55,7 +57,17 @@ probe-php83: $(DIST)
 		-e PROFILE_NAME=php83 \
 		probe-php83
 
-probe-all: probe-php82 probe-php83
+probe-php84: $(DIST)
+	docker compose run --rm \
+		-e PROFILE_NAME=php84 \
+		probe-php84
+
+probe-php85: $(DIST)
+	docker compose run --rm \
+		-e PROFILE_NAME=php85 \
+		probe-php85
+
+probe-all: probe-php82 probe-php83 probe-php84 probe-php85
 
 # ─────────────────────────────────────────────
 # Agent Go

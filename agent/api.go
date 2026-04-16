@@ -146,9 +146,13 @@ func StartAPI(agg *Aggregator, listener *Listener, callStore *CallStatsStore) {
 			return
 		}
 		snap := agg.FullSnapshot()
-		tree := applyThreshold(
-			buildTree(snap.WallCounts, snap.CpuCounts, snap.MemPeak),
-			10*1_000_000, true)
+
+		// Collapse par défaut (?collapse=0 pour l'arbre brut)
+		raw := buildTree(snap.WallCounts, snap.CpuCounts, snap.MemPeak)
+		if r.URL.Query().Get("collapse") != "0" {
+			raw = CollapseTree(raw, raw.ValueNs)
+		}
+		tree := applyThreshold(raw, 10*1_000_000, true)
 
 		out := map[string]interface{}{
 			"type":         "full",
