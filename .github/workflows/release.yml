@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+env:
+  # PHP versions à builder. Ajouter/retirer selon besoin.
+  PHP_VERSIONS: '["8.1","8.2","8.3","8.4"]'
+
 jobs:
 
   # ── 1. Probes PHP ──────────────────────────────────────────────────
@@ -23,13 +27,16 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build probe
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+          PROFILE_NAME: php${{ matrix.php }}
         run: |
-          PHP_SHORT=$(echo "${{ matrix.php }}" | tr -d '.')
+          PHP_SHORT=$(echo "$PHP_VERSION" | tr -d '.')
           mkdir -p dist
 
           docker build \
-            --build-arg PHP_VERSION=${{ matrix.php }}-cli \
-            --build-arg PROFILE_NAME=php${PHP_SHORT} \
+            --build-arg PHP_VERSION=${PHP_VERSION}-cli \
+            --build-arg PROFILE_NAME=${PROFILE_NAME} \
             -f probe/Dockerfile \
             -t nebula-probe:${PHP_SHORT} \
             .
@@ -81,6 +88,7 @@ jobs:
             -ldflags="-s -w -X main.Version=${GITHUB_REF_NAME}" \
             -o ../dist/nebula-agent-linux-${{ matrix.arch }} \
             .
+          echo "Binary:"
           ls -lh ../dist/nebula-agent-linux-${{ matrix.arch }}
 
       - uses: actions/upload-artifact@v4
@@ -163,9 +171,11 @@ jobs:
         run: |
           mkdir -p packages
           cp ui/index.html dist/nebula-ui.html
+          
           tar -czf \
-            "packages/nebula-${{ env.VERSION }}-linux-${{ matrix.arch }}.tar.gz" \
+            packages/nebula-${{ env.VERSION }}-linux-${{ matrix.arch }}.tar.gz \
             -C dist .
+          
           echo "✓ tar.gz"
 
       # ── .deb ────────────────────────────────────────────────────
@@ -290,16 +300,16 @@ jobs:
           Après installation, l'agent démarre automatiquement sur \`:8082\`.
 
           **Activer la probe PHP** (adapter la version) :
-          \`\`\`bash
+          ```bash
           sudo cp /usr/share/nebula/nebula-php82.so \$(php-config --extension-dir)/nebula.so
           echo 'extension=nebula.so' | sudo tee /etc/php/8.2/mods-available/nebula.ini
           sudo phpenmod nebula && sudo systemctl restart php8.2-fpm
-          \`\`\`
+          ```
 
           **Déclencher un profil** :
-          \`\`\`bash
+          ```bash
           curl -H 'X-Nebula-Profile: 1' http://votre-app.local/
-          \`\`\`
+          ```
 
           Ouvrir \`/usr/share/nebula/index.html\` dans le navigateur.
           MD
