@@ -1,0 +1,26 @@
+[Unit]
+Description=Nebula Profiler Agent
+Documentation=https://github.com/yourorg/nebula
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/nebula-agent --socket /run/nebula/nebula.sock
+Restart=on-failure
+RestartSec=2
+
+# Sécurité
+User=nebula
+Group=nebula
+RuntimeDirectory=nebula
+RuntimeDirectoryMode=0755
+
+# CORS : remplacer * par votre domaine en production
+Environment=NEBULA_CORS_ORIGIN=*
+
+# Limites ressources
+LimitNOFILE=65536
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

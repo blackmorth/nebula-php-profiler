@@ -1,0 +1,20 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    purge)
+        # Supprimer l'utilisateur seulement sur purge
+        if getent passwd nebula > /dev/null 2>&1; then
+            deluser --system nebula || true
+        fi
+        if getent group nebula > /dev/null 2>&1; then
+            delgroup --system nebula || true
+        fi
+        rm -rf /run/nebula
+    ;;
+    remove)
+        systemctl daemon-reload || true
+    ;;
+esac
+
+exit 0

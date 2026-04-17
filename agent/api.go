@@ -128,7 +128,7 @@ func dropRate(samples, dropped uint64) float64 {
 	return 0
 }
 
-func StartAPI(agg *Aggregator, ring *Ring, callStore *CallStatsStore) {
+func StartAPI(agg *Aggregator, listener *Listener, callStore *CallStatsStore) {
 	mux := http.NewServeMux()
 	origin := corsOrigin()
 
@@ -146,9 +146,13 @@ func StartAPI(agg *Aggregator, ring *Ring, callStore *CallStatsStore) {
 			return
 		}
 		snap := agg.FullSnapshot()
-		tree := applyThreshold(
-			buildTree(snap.WallCounts, snap.CpuCounts, snap.MemPeak),
-			10*1_000_000, true)
+
+		// Collapse par défaut (?collapse=0 pour l'arbre brut)
+		raw := buildTree(snap.WallCounts, snap.CpuCounts, snap.MemPeak)
+		if r.URL.Query().Get("collapse") != "0" {
+			raw = CollapseTree(raw, raw.ValueNs)
+		}
+		tree := applyThreshold(raw, 10*1_000_000, true)
 
 		out := map[string]interface{}{
 			"type":         "full",

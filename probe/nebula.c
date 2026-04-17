@@ -1,10 +1,25 @@
 #include "php.h"
 #include "php_nebula.h"
 #include "sampler.h"
-#include "ringbuf.h"
+#include "transport.h"
 #include "observer.h"
 #include "callstats_shm.h"
 #include <stdatomic.h>
+
+PHP_INI_BEGIN()
+    /* Intervalle d'échantillonnage en ms. Défaut 1ms.
+     * Augmenter pour les scripts longs (5-10ms pour des appels de 5 min). */
+    STD_PHP_INI_ENTRY("nebula.sample_interval_ms", "1",
+        PHP_INI_SYSTEM, OnUpdateLong,
+        sample_interval_ms, zend_nebula_globals, nebula_globals)
+
+    /* Chemin du socket UDS. Doit correspondre à NEBULA_SOCK_PATH côté agent. */
+    STD_PHP_INI_ENTRY("nebula.socket_path", "/run/nebula/nebula.sock",
+        PHP_INI_SYSTEM, OnUpdateString,
+        socket_path, zend_nebula_globals, nebula_globals)
+PHP_INI_END()
+
+ZEND_DECLARE_MODULE_GLOBALS(nebula)
 
 static void (*orig_execute_ex)(zend_execute_data *execute_data);
 
@@ -16,10 +31,20 @@ static void nebula_execute_ex(zend_execute_data *execute_data)
     orig_execute_ex(execute_data);
 }
 
+PHP_GINIT_FUNCTION(nebula)
+{
+    nebula_globals->sample_interval_ms = 1;
+    nebula_globals->socket_path = NULL;
+}
+
 PHP_MINIT_FUNCTION(nebula)
 {
-    nebula_ring_init();
-    nebula_calls_shm_init();
+    REGISTER_INI_ENTRIES();
+
+    /* Créer le répertoire du socket si absent */
+    /* (l'agent le crée aussi, mais la probe peut démarrer avant) */
+
+    nebula_transport_init();
     nebula_observer_init();
 
     orig_execute_ex = zend_execute_ex;
@@ -32,6 +57,8 @@ PHP_MSHUTDOWN_FUNCTION(nebula)
 {
     zend_execute_ex = orig_execute_ex;
     nebula_observer_shutdown();
+    nebula_transport_close();
+    UNREGISTER_INI_ENTRIES();
     return SUCCESS;
 }
 
@@ -64,8 +91,11 @@ zend_module_entry nebula_module_entry = {
     PHP_RINIT(nebula),
     PHP_RSHUTDOWN(nebula),
     NULL,
-    "0.4.0",
-    STANDARD_MODULE_PROPERTIES
+    "0.5.0",
+    PHP_MODULE_GLOBALS(nebula),
+    PHP_GINIT(nebula),
+    NULL, NULL,
+    STANDARD_MODULE_PROPERTIES_EX
 };
 
 ZEND_GET_MODULE(nebula)

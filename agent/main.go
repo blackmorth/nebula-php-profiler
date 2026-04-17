@@ -1,63 +1,60 @@
 package main
 
 import (
+	"flag"
 	"fmt"
+	"os"
 	"time"
 )
 
 func main() {
-	fmt.Println("Nebula agent starting...")
+	socketPath := flag.String("socket", "/run/nebula/nebula.sock", "Chemin du socket Unix")
+	flag.Parse()
 
-	// Shm sampling (ring buffer)
-	size := HeaderSize + Capacity*EventSize
-	mem, err := OpenSharedMemory("/dev/shm/nebula_shm", size)
-	if err != nil {
-		panic(fmt.Sprintf("sampling shm: %v", err))
+	// Permettre l'override par variable d'environnement
+	if env := os.Getenv("NEBULA_SOCK_PATH"); env != "" {
+		*socketPath = env
 	}
 
-	// Shm call stats (comptage d'appels)
-	callsShm, err := OpenCallStatsShm("/dev/shm/nebula_calls")
-	if err != nil {
-		// Non fatal : le profiler fonctionne sans le comptage d'appels
-		fmt.Printf("[WARN] call stats shm unavailable: %v\n", err)
-		callsShm = nil
-	}
+	fmt.Printf("Nebula agent starting (socket: %s)\n", *socketPath)
 
-	ring := NewRing(mem)
+	listener, err := NewListener(*socketPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "FATAL: cannot create socket: %v\n", err)
+		os.Exit(1)
+	}
+	defer listener.Close()
+
 	agg := NewAggregator()
 	callStore := NewCallStatsStore()
 
-	StartAPI(agg, ring, callStore)
+	// Démarrer la boucle de réception dans une goroutine dédiée
+	go listener.Run(agg, callStore)
+
+	StartAPI(agg, listener, callStore)
 
 	exportTicker := time.NewTicker(5 * time.Second)
-	readTicker := time.NewTicker(1 * time.Second)
+	statsTicker := time.NewTicker(10 * time.Second)
 	resetTicker := time.NewTicker(5 * time.Minute)
 
 	defer exportTicker.Stop()
-	defer readTicker.Stop()
+	defer statsTicker.Stop()
 	defer resetTicker.Stop()
 
-	count := 0
-	var lastRequestID uint64
+	fmt.Printf("Listening for PHP workers on %s\n", *socketPath)
+	fmt.Println("API available on :8082")
 
 	for {
 		select {
-		case <-readTicker.C:
-			dropped := ring.DroppedCount()
-			agg.UpdateDropped(dropped)
+		case <-statsTicker.C:
+			dropped := listener.DroppedCount()
+			snap := agg.FullSnapshot()
 			if dropped > 0 {
-				fmt.Printf("[WARN] %d events droppés (ring plein)\n", dropped)
+				fmt.Printf("[WARN] %d datagrams droppés (buffer plein ou agent en retard)\n", dropped)
+				agg.UpdateDropped(dropped)
 			}
-			fmt.Printf("Read %d events/s\n", count)
-			count = 0
-
-			// Vérifier si de nouvelles call stats sont disponibles
-			if callsShm != nil {
-				if reqID, stats := callsShm.ReadIfNew(); len(stats) > 0 {
-					callStore.Add(reqID, stats)
-					fmt.Printf("[calls] request %d: %d fonctions tracées\n", reqID, len(stats))
-				}
-			}
+			fmt.Printf("[stats] %d samples · %d stacks · %d endpoints\n",
+				snap.TotalSamples, len(snap.WallCounts), len(snap.Endpoints))
 
 		case <-exportTicker.C:
 			snapshot := agg.Snapshot()
@@ -70,22 +67,6 @@ func main() {
 		case <-resetTicker.C:
 			fmt.Println("[nebula] reset automatique (fenêtre 5min)")
 			agg.Reset()
-
-		default:
-			ev, ok := ring.ReadEvent()
-			if !ok {
-				time.Sleep(100 * time.Microsecond)
-				continue
-			}
-
-			count++
-
-			if lastRequestID != 0 && ev.RequestID != lastRequestID {
-				agg.FinalizeRequest(lastRequestID)
-			}
-			lastRequestID = ev.RequestID
-
-			agg.Add(ev)
 		}
 	}
 }
