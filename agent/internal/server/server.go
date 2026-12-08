@@ -1,0 +1,121 @@
+// Package server exposes the profiles over HTTP: a JSON API and the web interface, embedded in the binary.
+package server
+
+import (
+	"embed"
+	"encoding/json"
+	"io/fs"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/blackmorth/nebula-php-profiler/agent/internal/profile"
+)
+
+//go:embed ui
+var uiFiles embed.FS
+
+// New returns the HTTP handler of the agent.
+func New(store *profile.Store, version string) http.Handler {
+	ui, _ := fs.Sub(uiFiles, "ui")
+	mux := http.NewServeMux()
+
+	mux.Handle("GET /", http.FileServerFS(ui))
+
+	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, struct {
+			Version string `json:"version"`
+			profile.Status
+		}{version, store.Status()})
+	})
+
+	mux.HandleFunc("GET /api/requests", func(w http.ResponseWriter, r *http.Request) {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limit <= 0 {
+			limit = 200
+		}
+		writeJSON(w, store.Requests(r.URL.Query().Get("endpoint"), limit))
+	})
+
+	mux.HandleFunc("GET /api/requests/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, err := profile.ParseID(r.PathValue("id"))
+		if err != nil {
+			http.Error(w, "invalid request id", http.StatusBadRequest)
+			return
+		}
+		summary, ok := store.Request(id)
+		if !ok {
+			http.Error(w, "request not found (evicted or never received)", http.StatusNotFound)
+			return
+		}
+		writeJSON(w, summary)
+	})
+
+	mux.HandleFunc("GET /api/endpoints", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, store.Endpoints())
+	})
+
+	mux.HandleFunc("GET /api/profile", func(w http.ResponseWriter, r *http.Request) {
+		if sel, ok := selector(w, r); ok {
+			writeJSON(w, store.Profile(sel))
+		}
+	})
+
+	mux.HandleFunc("GET /api/functions", func(w http.ResponseWriter, r *http.Request) {
+		if sel, ok := selector(w, r); ok {
+			writeJSON(w, store.Functions(sel))
+		}
+	})
+
+	mux.HandleFunc("GET /api/collapsed", func(w http.ResponseWriter, r *http.Request) {
+		if sel, ok := selector(w, r); ok {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.Header().Set("Content-Disposition", `attachment; filename="nebula.folded"`)
+			store.WriteCollapsed(w, sel)
+		}
+	})
+
+	mux.HandleFunc("POST /api/reset", func(w http.ResponseWriter, r *http.Request) {
+		store.Reset()
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	return securityHeaders(mux)
+}
+
+// selector reads ?requests=id,id or ?endpoint=...; neither selects every request.
+func selector(w http.ResponseWriter, r *http.Request) (profile.Selector, bool) {
+	sel := profile.Selector{Endpoint: r.URL.Query().Get("endpoint")}
+	if ids := r.URL.Query().Get("requests"); ids != "" {
+		for _, part := range strings.Split(ids, ",") {
+			id, err := profile.ParseID(strings.TrimSpace(part))
+			if err != nil {
+				http.Error(w, "invalid request id: "+part, http.StatusBadRequest)
+				return sel, false
+			}
+			sel.IDs = append(sel.IDs, id)
+		}
+	}
+	return sel, true
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}
+
+// securityHeaders keeps the interface self-contained: no third-party script, no framing by other sites.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		// POST /api/reset must not be reachable from another site through the browser of a developer.
+		if r.Method == http.MethodPost && r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+			http.Error(w, "cross-site request refused", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}

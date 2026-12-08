@@ -1,0 +1,46 @@
+package protocol
+
+import (
+	"errors"
+	"reflect"
+	"testing"
+)
+
+func TestRoundTrip(t *testing.T) {
+	messages := []any{
+		&RequestBegin{RequestID: 1<<32 | 7, PID: 4242, IntervalNs: 1_000_000, StartUnixNs: 1_700_000_000_000_000_000,
+			SAPI: "fpm-fcgi", Method: "GET", URI: "/products?page=2"},
+		&Sample{RequestID: 9, OffsetNs: 5_000_000, Weight: 3, CPUNs: 4_000_000, Memory: 2 << 20,
+			Frames: []string{"{main}", "App\\Kernel::handle", "App\\Repository::find"}},
+		&RequestEnd{RequestID: 9, WallNs: 12_000_000, CPUNs: 8_000_000, PeakMemory: 4 << 20, Samples: 11, Dropped: 1, Status: 200},
+		&CallStats{RequestID: 9, Entries: []CallStat{
+			{Name: "App\\Repository::find", Calls: 500, WallNs: 7_000_000, SelfNs: 1_000_000, MaxNs: 90_000, Memory: -128},
+			{Name: "render", Calls: 1, WallNs: 2_000_000, SelfNs: 2_000_000, MaxNs: 2_000_000, Memory: 4096},
+		}},
+	}
+	for _, want := range messages {
+		got, err := Decode(Encode(want))
+		if err != nil {
+			t.Fatalf("decode %T: %v", want, err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("round trip %T:\n got %+v\nwant %+v", want, got, want)
+		}
+	}
+}
+
+func TestRejectsForeignAndBrokenDatagrams(t *testing.T) {
+	if _, err := Decode([]byte("hello")); !errors.Is(err, ErrNotNebula) {
+		t.Errorf("foreign datagram: got %v", err)
+	}
+	if _, err := Decode([]byte{'N', 'B', 1, TypeSample}); err == nil {
+		t.Error("an older protocol version must be refused")
+	}
+	full := Encode(&Sample{RequestID: 1, Frames: []string{"{main}", "work"}})
+	if _, err := Decode(full[:len(full)-2]); err == nil {
+		t.Error("a truncated datagram must be refused")
+	}
+	if _, err := Decode([]byte{'N', 'B', Version, 99}); err == nil {
+		t.Error("an unknown message type must be refused")
+	}
+}

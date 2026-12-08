@@ -1,126 +1,130 @@
+/*
+ * Sampling without touching the hot path.
+ *
+ * A timer thread wakes every interval, counts a tick and raises EG(vm_interrupt). The engine checks that
+ * flag at function entries and loop back-edges and then calls zend_interrupt_function, which records the
+ * call stack with a weight equal to the ticks elapsed since the previous sample. Time spent inside a
+ * blocking internal call (sleep, a database query) is therefore charged, with its full weight, to the PHP
+ * function that made the call. When no request is profiled the thread does not exist and PHP runs at full
+ * speed: nothing is hooked into function calls.
+ */
 #include "sampler.h"
 #include "stack.h"
-#include "transport.h"
+#include "protocol.h"
+
+#include "Zend/zend_atomic.h"
+#include <errno.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <time.h>
-#include <unistd.h>
-#include <string.h>
-#include "php.h"
-#include "php_globals.h"
-#include "php_variables.h"
-#include "zend_API.h"
-#include "zend_hash.h"
-#include "zend_types.h"
 
-_Atomic int          nebula_tick              = 0;
-_Atomic bool         nebula_sampling_enabled  = false;
-_Atomic uint64_t     nebula_request_id        = 0;
-char                 nebula_current_uri[128]  = {0};
-uint64_t             nebula_request_cpu_start = 0;
+nebula_request_t nebula_request;
 
-static pthread_t  sampler_thread;
-static atomic_int running = 0;
+static void (*previous_interrupt_function)(zend_execute_data *execute_data);
 
-static uint64_t now_ns_wall(void)
+static pthread_t       timer_thread;
+static bool            timer_started;
+static pthread_mutex_t timer_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t  timer_cond;
+static bool            timer_stop_requested;
+static uint64_t        timer_interval_ns;
+static atomic_uint     pending_ticks;
+
+static uint64_t clock_ns(clockid_t clock)
 {
     struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000000ULL + ts.tv_nsec;
+    clock_gettime(clock, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
 }
 
-static uint64_t now_ns_cpu(void)
+uint64_t nebula_mono_ns(void) { return clock_ns(CLOCK_MONOTONIC); }
+uint64_t nebula_cpu_ns(void)  { return clock_ns(CLOCK_THREAD_CPUTIME_ID); }
+uint64_t nebula_wall_ns(void) { return clock_ns(CLOCK_REALTIME); }
+
+static void add_ns(struct timespec *ts, uint64_t ns)
 {
-    struct timespec ts;
-    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
-    return (uint64_t)ts.tv_sec * 1000000000ULL + ts.tv_nsec;
+    uint64_t total = (uint64_t)ts->tv_nsec + ns;
+    ts->tv_sec += (time_t)(total / 1000000000ULL);
+    ts->tv_nsec = (long)(total % 1000000000ULL);
 }
 
-static void *nebula_thread_fn(void *arg)
+static void *timer_main(void *arg)
 {
-    /* Intervalle configurable via ini nebula.sample_interval_ms (défaut 1ms) */
-    long interval_ms = 1; /* sera lu depuis les globals PHP si on a accès */
-    struct timespec ts = {
-        .tv_sec  = 0,
-        .tv_nsec = interval_ms * 1000 * 1000
-    };
-    while (atomic_load_explicit(&running, memory_order_acquire)) {
-        nanosleep(&ts, NULL);
-        atomic_store(&nebula_tick, 1);
+    (void)arg;
+    struct timespec next;
+    clock_gettime(CLOCK_MONOTONIC, &next);
+
+    pthread_mutex_lock(&timer_mutex);
+    while (!timer_stop_requested) {
+        add_ns(&next, timer_interval_ns);
+        int rc = 0;
+        while (!timer_stop_requested && rc != ETIMEDOUT) {
+            rc = pthread_cond_timedwait(&timer_cond, &timer_mutex, &next);
+        }
+        if (timer_stop_requested) {
+            break;
+        }
+        atomic_fetch_add_explicit(&pending_ticks, 1, memory_order_relaxed);
+        zend_atomic_bool_store_ex(&EG(vm_interrupt), true);
     }
+    pthread_mutex_unlock(&timer_mutex);
     return NULL;
 }
 
-void nebula_sample_now(zend_execute_data *ex)
+static void nebula_interrupt(zend_execute_data *execute_data)
 {
-    if (!ex) return;
-
-    nebula_event_t ev;
-    memset(&ev, 0, sizeof(ev));
-
-    ev.ts            = now_ns_wall();
-    ev.cpu_ns        = now_ns_cpu() - nebula_request_cpu_start;
-    ev.request_id    = atomic_load_explicit(&nebula_request_id, memory_order_relaxed);
-    ev.stack_hash    = nebula_stack_hash(ex);
-    ev.memory_bytes  = (uint64_t)zend_memory_usage(0);
-
-    strncpy(ev.uri, nebula_current_uri, sizeof(ev.uri) - 1);
-
-    int written = nebula_stack_trace(ex, ev.stack, sizeof(ev.stack), &ev.stack_depth);
-    ev.truncated = (written == (int)sizeof(ev.stack) - 1) ? 1 : 0;
-
-    /* Envoyer via UDS — non-bloquant, drop silencieux si agent absent */
-    nebula_transport_send(&ev);
+    unsigned ticks = atomic_exchange_explicit(&pending_ticks, 0, memory_order_relaxed);
+    if (ticks > 0 && nebula_request.active && execute_data) {
+        if (nebula_send_sample(execute_data, ticks)) {
+            nebula_request.samples++;
+        } else {
+            nebula_request.dropped++;
+        }
+    }
+    if (previous_interrupt_function) {
+        previous_interrupt_function(execute_data);
+    }
 }
 
-void nebula_sampler_start(void)
+void nebula_sampler_minit(void)
 {
-    int expected = 0;
-    if (!atomic_compare_exchange_strong(&running, &expected, 1)) return;
-    pthread_create(&sampler_thread, NULL, nebula_thread_fn, NULL);
+    pthread_condattr_t attr;
+    pthread_condattr_init(&attr);
+    pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+    pthread_cond_init(&timer_cond, &attr);
+    pthread_condattr_destroy(&attr);
+
+    previous_interrupt_function = zend_interrupt_function;
+    zend_interrupt_function = nebula_interrupt;
+}
+
+void nebula_sampler_mshutdown(void)
+{
+    nebula_sampler_stop();
+    zend_interrupt_function = previous_interrupt_function;
+    pthread_cond_destroy(&timer_cond);
+}
+
+void nebula_sampler_start(uint64_t interval_ns)
+{
+    if (timer_started) {
+        return;
+    }
+    atomic_store(&pending_ticks, 0);
+    timer_interval_ns = interval_ns;
+    timer_stop_requested = false;
+    timer_started = pthread_create(&timer_thread, NULL, timer_main, NULL) == 0;
 }
 
 void nebula_sampler_stop(void)
 {
-    int expected = 1;
-    if (!atomic_compare_exchange_strong(&running, &expected, 0)) return;
-    pthread_join(sampler_thread, NULL);
-}
-
-void nebula_check_trigger(void)
-{
-    atomic_store(&nebula_sampling_enabled, false);
-    memset(nebula_current_uri, 0, sizeof(nebula_current_uri));
-
-    if (!zend_is_auto_global_str(ZEND_STRL("_SERVER"))) goto check_env;
-
-    {
-        zval *server = zend_hash_str_find(&EG(symbol_table), ZEND_STRL("_SERVER"));
-        if (!server || Z_TYPE_P(server) != IS_ARRAY) goto check_env;
-
-        zval *header = zend_hash_str_find(Z_ARRVAL_P(server),
-                           ZEND_STRL("HTTP_X_NEBULA_PROFILE"));
-        if (header && Z_TYPE_P(header) == IS_STRING && Z_STRLEN_P(header) > 0)
-            atomic_store(&nebula_sampling_enabled, true);
-
-        zval *uri = zend_hash_str_find(Z_ARRVAL_P(server), ZEND_STRL("REQUEST_URI"));
-        if (uri && Z_TYPE_P(uri) == IS_STRING)
-            strncpy(nebula_current_uri, Z_STRVAL_P(uri), sizeof(nebula_current_uri) - 1);
-        else {
-            zval *sf = zend_hash_str_find(Z_ARRVAL_P(server), ZEND_STRL("SCRIPT_FILENAME"));
-            if (sf && Z_TYPE_P(sf) == IS_STRING)
-                strncpy(nebula_current_uri, Z_STRVAL_P(sf), sizeof(nebula_current_uri) - 1);
-        }
+    if (!timer_started) {
+        return;
     }
-
-check_env:
-    {
-        char *env = getenv("NEBULA_PROFILE");
-        if (env && env[0] != '\0')
-            atomic_store(&nebula_sampling_enabled, true);
-    }
-
-    if (atomic_load(&nebula_sampling_enabled)) {
-        atomic_fetch_add_explicit(&nebula_request_id, 1, memory_order_relaxed);
-        nebula_request_cpu_start = now_ns_cpu();
-    }
+    pthread_mutex_lock(&timer_mutex);
+    timer_stop_requested = true;
+    pthread_cond_signal(&timer_cond);
+    pthread_mutex_unlock(&timer_mutex);
+    pthread_join(timer_thread, NULL);
+    timer_started = false;
 }

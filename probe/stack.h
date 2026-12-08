@@ -1,19 +1,17 @@
 #ifndef NEBULA_STACK_H
 #define NEBULA_STACK_H
 
-#include <stdint.h>
-#include "Zend/zend_execute.h"
+#include "php.h"
+#include <stdbool.h>
 
-uint64_t nebula_stack_hash(zend_execute_data *ex);
+/* Deeper stacks keep their leaf-most frames, under a "[truncated]" root. */
+#define NEBULA_MAX_FRAMES 128
+#define NEBULA_MAX_FRAME_NAME 255
 
-/*
- * nebula_stack_trace — sérialise la callstack dans buf.
- * Retourne le nombre d'octets écrits (hors NUL).
- * out_depth reçoit la profondeur réelle de la stack (avant troncature à 64).
- * Les frames C internes (ZEND_INTERNAL_FUNCTION) sont annotées avec le
- * suffixe "[c]" pour les distinguer du userland PHP dans l'UI.
- */
-int nebula_stack_trace(zend_execute_data *ex, char *buf, uint32_t buf_size,
-                       uint16_t *out_depth);
+/* Writes the display name of a function ("Class::method", "{closure}", "include app.php"...). */
+size_t nebula_frame_name(zend_execute_data *ex, bool outermost, char *out, size_t cap);
+
+/* Records the current call stack with the given weight and sends it to the agent. */
+bool nebula_send_sample(zend_execute_data *ex, uint32_t weight);
 
 #endif

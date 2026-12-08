@@ -1,13 +1,21 @@
 #ifndef PHP_NEBULA_H
 #define PHP_NEBULA_H
 
+#include "php.h"
+
+#define PHP_NEBULA_VERSION "1.0.0"
+
 extern zend_module_entry nebula_module_entry;
 #define phpext_nebula_ptr &nebula_module_entry
 
-/* Globals PHP pour les paramètres INI */
 ZEND_BEGIN_MODULE_GLOBALS(nebula)
-    zend_long sample_interval_ms;
-    char     *socket_path;
+    /* INI settings, see nebula.ini */
+    bool       enabled;
+    zend_long  sample_interval_us;
+    char      *socket_path;
+    char      *trigger_key;
+    double     sample_rate;
+    bool       call_stats;
 ZEND_END_MODULE_GLOBALS(nebula)
 
 ZEND_EXTERN_MODULE_GLOBALS(nebula)

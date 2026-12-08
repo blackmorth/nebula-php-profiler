@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nebula PHP Profiler</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%23f59e0b'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>Nebula <span>PHP Profiler</span></h1>
+  <div id="status" class="status">connecting…</div>
+  <div class="actions">
+    <label class="toggle"><input type="checkbox" id="auto" checked> live</label>
+    <button id="refresh" type="button">Refresh</button>
+    <a id="export" class="button" href="api/collapsed" download="nebula.folded" title="Folded stacks for flamegraph.pl or speedscope">Export</a>
+    <button id="reset" type="button" class="danger">Clear</button>
+  </div>
+</header>
+
+<main>
+  <aside>
+    <div class="aside-head">
+      <select id="endpoint-filter" aria-label="Endpoint"><option value="">All endpoints</option></select>
+    </div>
+    <button id="scope-all" type="button" class="scope-all">All matching requests</button>
+    <ol id="requests" class="requests"></ol>
+    <p id="no-requests" class="empty" hidden>
+      No profiled request yet.<br>Send one with the <code>X-Nebula-Profile: 1</code> header,
+      or run a script with <code>NEBULA_PROFILE=1</code>.
+    </p>
+  </aside>
+
+  <section class="content">
+    <div class="scope-bar">
+      <div id="scope" class="scope"></div>
+      <nav role="tablist">
+        <button role="tab" data-view="flame" aria-selected="true">Flame graph</button>
+        <button role="tab" data-view="tree">Call tree</button>
+        <button role="tab" data-view="functions">Functions</button>
+        <button role="tab" data-view="endpoints">Endpoints</button>
+        <button role="tab" data-view="compare">Compare</button>
+      </nav>
+    </div>
+
+    <div id="view-flame" class="view">
+      <div class="toolbar">
+        <input id="flame-search" type="search" placeholder="Highlight functions…" aria-label="Highlight functions">
+        <button id="flame-unzoom" type="button">Reset zoom</button>
+        <span class="hint">Click a frame to zoom in.</span>
+      </div>
+      <div class="flame-wrap"><canvas id="flame"></canvas></div>
+    </div>
+
+    <div id="view-tree" class="view" hidden>
+      <div class="toolbar">
+        <input id="tree-search" type="search" placeholder="Filter functions…" aria-label="Filter functions">
+        <button id="tree-expand" type="button">Expand hot path</button>
+      </div>
+      <div class="table-wrap"><table class="tree">
+        <thead><tr><th>Function</th><th class="num">Inclusive</th><th class="num">%</th><th class="num">Self</th><th class="num">CPU</th><th class="num">Samples</th></tr></thead>
+        <tbody id="tree-body"></tbody>
+      </table></div>
+    </div>
+
+    <div id="view-functions" class="view" hidden>
+      <div class="toolbar">
+        <input id="fn-search" type="search" placeholder="Filter functions…" aria-label="Filter functions">
+        <span class="hint">Self, inclusive and CPU are sampled; calls and per-call times are counted (nebula.call_stats).</span>
+      </div>
+      <div class="table-wrap"><table class="sortable" id="fn-table">
+        <thead><tr>
+          <th data-key="name">Function</th>
+          <th data-key="self_ns" class="num">Self</th>
+          <th data-key="inclusive_ns" class="num">Inclusive</th>
+          <th data-key="self_cpu_ns" class="num">Self CPU</th>
+          <th data-key="calls" class="num">Calls</th>
+          <th data-key="counted_wall_ns" class="num">Counted time</th>
+          <th data-key="avg_ns" class="num">Per call</th>
+          <th data-key="max_call_ns" class="num">Slowest call</th>
+          <th data-key="memory" class="num">Memory</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </div>
+
+    <div id="view-endpoints" class="view" hidden>
+      <div class="table-wrap"><table class="sortable" id="ep-table">
+        <thead><tr>
+          <th data-key="endpoint">Endpoint</th>
+          <th data-key="requests" class="num">Requests</th>
+          <th data-key="total_ns" class="num">Total time</th>
+          <th data-key="avg_wall_ns" class="num">Average</th>
+          <th data-key="p95_wall_ns" class="num">p95</th>
+          <th data-key="max_wall_ns" class="num">Slowest</th>
+          <th data-key="avg_cpu_ns" class="num">Average CPU</th>
+          <th data-key="peak_memory" class="num">Peak memory</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </div>
+
+    <div id="view-compare" class="view" hidden>
+      <div class="toolbar">
+        <label>Baseline <select id="baseline" aria-label="Baseline request"></select></label>
+        <span class="hint">Compared with the current selection, per function, by sampled time per request.</span>
+      </div>
+      <div class="table-wrap"><table class="sortable" id="cmp-table">
+        <thead><tr>
+          <th data-key="name">Function</th>
+          <th data-key="base_self" class="num">Baseline self</th>
+          <th data-key="cur_self" class="num">Current self</th>
+          <th data-key="delta_self" class="num">Δ self</th>
+          <th data-key="base_incl" class="num">Baseline inclusive</th>
+          <th data-key="cur_incl" class="num">Current inclusive</th>
+          <th data-key="delta_incl" class="num">Δ inclusive</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </div>
+  </section>
+</main>
+<div id="tooltip" class="tooltip" hidden></div>
+</body>
+</html>

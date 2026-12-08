@@ -1,26 +1,33 @@
 #ifndef NEBULA_SAMPLER_H
 #define NEBULA_SAMPLER_H
 
-#include <stdatomic.h>
+#include "php.h"
 #include <stdbool.h>
 #include <stdint.h>
-#include "Zend/zend_execute.h"
 
-extern atomic_int  nebula_tick;
-extern _Atomic bool nebula_sampling_enabled;
+/* State of the profiled request. One per process: the probe supports non-thread-safe PHP only. */
+typedef struct {
+    bool     active;
+    uint64_t id;
+    uint64_t start_mono_ns;
+    uint64_t start_cpu_ns;
+    uint64_t interval_ns;
+    uint32_t samples;
+    uint32_t dropped;
+} nebula_request_t;
 
-/* request_id courant — incrémenté à chaque RINIT, lu dans sampler */
-extern _Atomic uint64_t nebula_request_id;
+extern nebula_request_t nebula_request;
 
-/* URI de la requête courante — rempli dans nebula_check_trigger */
-extern char nebula_current_uri[128];
+uint64_t nebula_mono_ns(void);
+uint64_t nebula_cpu_ns(void);
+uint64_t nebula_wall_ns(void);
 
-/* cpu_ns de début de requête (CLOCK_THREAD_CPUTIME_ID) */
-extern uint64_t nebula_request_cpu_start;
+void nebula_sampler_minit(void);
+void nebula_sampler_mshutdown(void);
 
-void nebula_check_trigger(void);
-void nebula_sampler_start(void);
+/* Starts the timer thread that asks the engine for a sample every interval. */
+void nebula_sampler_start(uint64_t interval_ns);
+/* Stops it; returns once the thread is gone. */
 void nebula_sampler_stop(void);
-void nebula_sample_now(zend_execute_data *ex);
 
 #endif

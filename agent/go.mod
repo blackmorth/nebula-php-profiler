@@ -1,5 +1,3 @@
-module nebula-agent
+module github.com/blackmorth/nebula-php-profiler/agent
 
-go 1.22
-
-require golang.org/x/sys v0.17.0
+go 1.24

@@ -1,126 +1,105 @@
 #include "stack.h"
-#include "ringbuf.h"
-#include <stdio.h>
-#include <string.h>
-#include "Zend/zend_types.h"
+#include "sampler.h"
+#include "protocol.h"
+
 #include "Zend/zend_compile.h"
+#include <string.h>
 
-static inline uint64_t fnv1a(uint64_t h, const char *s, size_t len)
+static const char *basename_of(const char *path)
 {
-    for (size_t i = 0; i < len; i++) {
-        h ^= (uint64_t)(unsigned char)s[i];
-        h *= 1099511628211ULL;
-    }
-    return h;
-}
-
-uint64_t nebula_stack_hash(zend_execute_data *ex)
-{
-    uint64_t h = 14695981039346656037ULL;
-    int depth = 0;
-
-    while (ex && depth < 64) {
-        zend_function *f = ex->func;
-        if (f) {
-            if (f->common.scope && f->common.scope->name) {
-                const char *cls = ZSTR_VAL(f->common.scope->name);
-                h = fnv1a(h, cls, strlen(cls));
-                h = fnv1a(h, "::", 2);
-            }
-            if (f->common.function_name) {
-                const char *fn = ZSTR_VAL(f->common.function_name);
-                h = fnv1a(h, fn, strlen(fn));
-            } else if (f->type == ZEND_USER_FUNCTION && f->op_array.filename) {
-                const char *file = ZSTR_VAL(f->op_array.filename);
-                h = fnv1a(h, file, strlen(file));
-            }
-        }
-        ex = ex->prev_execute_data;
-        depth++;
-    }
-    return h;
-}
-
-static const char *nebula_basename(const char *path)
-{
-    if (!path) return "unknown";
     const char *slash = strrchr(path, '/');
     return slash ? slash + 1 : path;
 }
 
-int nebula_stack_trace(zend_execute_data *ex, char *buf, uint32_t buf_size,
-                       uint16_t *out_depth)
+static size_t copy_name(char *out, size_t cap, const char *a, size_t a_len, const char *b, size_t b_len)
 {
-    if (!buf || buf_size == 0) return 0;
-
-    const int max_depth = 64;
-    char  tmp_frames[64][100];
-    const char *frames[64];
-    int depth = 0;
-    int real_depth = 0; /* profondeur réelle avant troncature */
-
-    /* compter d'abord la profondeur totale */
-    {
-        zend_execute_data *cur = ex;
-        while (cur) { real_depth++; cur = cur->prev_execute_data; }
+    size_t len = 0;
+    if (a_len > cap) {
+        a_len = cap;
     }
-    if (out_depth) *out_depth = (uint16_t)(real_depth < 65535 ? real_depth : 65535);
+    memcpy(out, a, a_len);
+    len = a_len;
+    if (b && len < cap) {
+        if (b_len > cap - len) {
+            b_len = cap - len;
+        }
+        memcpy(out + len, b, b_len);
+        len += b_len;
+    }
+    return len;
+}
 
-    while (ex && depth < max_depth) {
-        zend_function *f = ex->func;
-        const char *name     = "{main}";
-        const char *filename = NULL;
-        int lineno = 0;
-        int is_internal = 0;
+size_t nebula_frame_name(zend_execute_data *ex, bool outermost, char *out, size_t cap)
+{
+    zend_function *func = ex->func;
+    if (!func) {
+        return 0;
+    }
+    if (func->common.function_name) {
+        zend_string *fn = func->common.function_name;
+        if (func->common.scope && func->common.scope->name) {
+            zend_string *cls = func->common.scope->name;
+            size_t len = copy_name(out, cap, ZSTR_VAL(cls), ZSTR_LEN(cls), "::", 2);
+            return len + copy_name(out + len, cap - len, ZSTR_VAL(fn), ZSTR_LEN(fn), NULL, 0);
+        }
+        return copy_name(out, cap, ZSTR_VAL(fn), ZSTR_LEN(fn), NULL, 0);
+    }
+    if (func->type == ZEND_USER_FUNCTION && func->op_array.filename) {
+        if (outermost) {
+            return copy_name(out, cap, "{main}", 6, NULL, 0);
+        }
+        const char *file = basename_of(ZSTR_VAL(func->op_array.filename));
+        return copy_name(out, cap, "include ", 8, file, strlen(file));
+    }
+    return copy_name(out, cap, "{unknown}", 9, NULL, 0);
+}
 
-        if (f) {
-            if (f->common.function_name) {
-                name = ZSTR_VAL(f->common.function_name);
+static bool is_outermost(zend_execute_data *ex)
+{
+    for (zend_execute_data *prev = ex->prev_execute_data; prev; prev = prev->prev_execute_data) {
+        if (prev->func) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static uint8_t dgram[NEBULA_DGRAM_MAX];
+static zend_execute_data *frames[NEBULA_MAX_FRAMES];
+
+bool nebula_send_sample(zend_execute_data *ex, uint32_t weight)
+{
+    /* Walks from the leaf: a deeper stack keeps its NEBULA_MAX_FRAMES leaf-most frames. */
+    uint32_t depth = 0;
+    for (zend_execute_data *cur = ex; cur; cur = cur->prev_execute_data) {
+        if (cur->func) {
+            if (depth < NEBULA_MAX_FRAMES) {
+                frames[depth] = cur;
             }
-            if (f->type == ZEND_USER_FUNCTION) {
-                filename = ZSTR_VAL(f->op_array.filename);
-            } else if (f->type == ZEND_INTERNAL_FUNCTION) {
-                /*
-                 * Fonction interne C (array_map, strlen, PDO::query, etc.)
-                 * On l'annote [c] pour que l'UI et l'agent puissent distinguer
-                 * le temps passé dans les extensions C du temps userland PHP.
-                 */
-                is_internal = 1;
-            }
+            depth++;
         }
-        if (ex->opline) {
-            lineno = ex->opline->lineno;
-        }
-
-        if (strcmp(name, "{main}") == 0 && filename) {
-            snprintf(tmp_frames[depth], sizeof(tmp_frames[depth]),
-                     "%s", nebula_basename(filename));
-        } else if (is_internal) {
-            snprintf(tmp_frames[depth], sizeof(tmp_frames[depth]),
-                     "%s[c]", name);
-        } else {
-            snprintf(tmp_frames[depth], sizeof(tmp_frames[depth]),
-                     "%s:%d", name, lineno);
-        }
-
-        frames[depth] = tmp_frames[depth];
-        ex = ex->prev_execute_data;
-        depth++;
     }
+    bool truncated = depth > NEBULA_MAX_FRAMES;
+    uint32_t kept = truncated ? NEBULA_MAX_FRAMES - 1 : depth;
 
-    int written = 0;
-    for (int i = depth - 1; i >= 0; i--) {
-        const char *sep = (i == depth - 1) ? "" : "->";
-        int n = snprintf(buf + written, buf_size - (uint32_t)written,
-                         "%s%s", sep, frames[i]);
-        if (n < 0) break;
-        if ((uint32_t)n >= (buf_size - (uint32_t)written)) {
-            written = (int)buf_size - 1;
-            break;
-        }
-        written += n;
+    nebula_writer w;
+    nebula_writer_init(&w, dgram, sizeof(dgram), NEBULA_MSG_SAMPLE);
+    nebula_put_u64(&w, nebula_request.id);
+    nebula_put_u64(&w, nebula_mono_ns() - nebula_request.start_mono_ns);
+    nebula_put_u32(&w, weight);
+    nebula_put_u64(&w, nebula_cpu_ns() - nebula_request.start_cpu_ns);
+    nebula_put_u64(&w, (uint64_t)zend_memory_usage(0));
+    nebula_put_u16(&w, (uint16_t)(kept + (truncated ? 1 : 0)));
+
+    /* Frames go root first, as a flame graph reads them. */
+    if (truncated) {
+        nebula_put_str(&w, "[truncated]", 11);
     }
-
-    buf[written] = '\0';
-    return written;
+    char name[NEBULA_MAX_FRAME_NAME];
+    for (int i = (int)kept - 1; i >= 0; i--) {
+        bool outermost = !truncated && i == (int)kept - 1 && is_outermost(frames[i]);
+        size_t len = nebula_frame_name(frames[i], outermost, name, sizeof(name));
+        nebula_put_str(&w, name, len);
+    }
+    return nebula_transport_send(&w);
 }
