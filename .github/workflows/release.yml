@@ -63,6 +63,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@v6
+        env:
+          # The build record artifact is not a zip and breaks the download of all artifacts below.
+          DOCKER_BUILD_RECORD_UPLOAD: false
         with:
           context: .
           file: docker/agent.Dockerfile
@@ -80,6 +83,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: "{probe-*,agent}"
           path: artifacts
           merge-multiple: true
       - run: cd artifacts && sha256sum * > SHA256SUMS && ls -l
