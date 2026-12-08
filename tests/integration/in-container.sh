@@ -15,7 +15,7 @@ trap 'kill $agent' EXIT
 sleep 0.5
 
 echo "PHP $(php -r 'echo PHP_VERSION;')"
-NEBULA_PROFILE=1 php -d extension=/tmp/probe/modules/nebula.so -d nebula.socket_path=/tmp/nebula.sock /src/tests/integration/workload.php
+NEBULA_PROFILE=1 php -d extension=/tmp/probe/modules/nebula.so -d nebula.socket_path=/tmp/nebula.sock -d nebula.call_stats=1 /src/tests/integration/workload.php
 # A request without the trigger must not be profiled.
 php -d extension=/tmp/probe/modules/nebula.so -d nebula.socket_path=/tmp/nebula.sock /src/tests/integration/workload.php
 sleep 0.3

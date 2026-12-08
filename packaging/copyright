@@ -1,8 +1,0 @@
-Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: nebula-profiler
-Upstream-Contact: nebula@example.com
-Source: https://github.com/yourorg/nebula
-
-Files: *
-Copyright: 2024 Nebula Contributors
-License: MIT

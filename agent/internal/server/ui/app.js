@@ -159,8 +159,12 @@ async function loadView() {
   }
 }
 
+const VIEWS = ['flame', 'tree', 'functions', 'endpoints', 'compare'];
+
 function showView(view) {
+  if (!VIEWS.includes(view)) view = 'flame';
   state.view = view;
+  if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
   for (const tab of document.querySelectorAll('nav button')) tab.setAttribute('aria-selected', String(tab.dataset.view === view));
   for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== 'view-' + view;
   loadView().catch(showError);
@@ -495,6 +499,8 @@ function init() {
   bindSort('cmp-table', drawCompare);
   $('#baseline').addEventListener('change', () => renderCompare().catch(showError));
 
+  window.addEventListener('hashchange', () => showView(location.hash.slice(1)));
+  if (location.hash) showView(location.hash.slice(1));
   refreshList().catch(showError);
   setInterval(() => { if ($('#auto').checked && !document.hidden) refreshList().catch(showError); }, 2000);
 }

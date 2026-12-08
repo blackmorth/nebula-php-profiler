@@ -1,0 +1,35 @@
+# Demo: a small PHP application behind nginx and PHP-FPM, profiled by Nebula.
+#   docker compose -f examples/demo/docker-compose.yml up --build
+#   curl -H 'X-Nebula-Profile: 1' http://localhost:8080/products
+#   open http://localhost:8082
+name: nebula-demo
+
+services:
+  agent:
+    build:
+      context: ../..
+      dockerfile: docker/agent.Dockerfile
+    volumes:
+      - nebula-run:/run/nebula
+    ports:
+      - "127.0.0.1:${NEBULA_PORT:-8082}:8082"
+
+  php:
+    build:
+      context: ../..
+      dockerfile: examples/demo/php.Dockerfile
+    volumes:
+      - nebula-run:/run/nebula
+      - ./app:/app:ro
+
+  web:
+    image: nginx:1.29-alpine
+    depends_on: [php]
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./app:/app:ro
+    ports:
+      - "127.0.0.1:${DEMO_PORT:-8080}:80"
+
+volumes:
+  nebula-run:

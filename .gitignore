@@ -1,2 +1,5 @@
-.idea
-./dist
+/dist/
+.idea/
+.vscode/
+*.so
+*.folded

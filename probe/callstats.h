@@ -5,8 +5,8 @@
 
 /*
  * Exact call counts and timings per PHP function, through the observer API. Sampling says where the time
- * goes; these counts say how often (an N+1 query loop shows up as a function called 500 times). It costs a
- * check per user function call even outside profiled requests, so nebula.call_stats=0 turns it off.
+ * goes; these counts say how often (an N+1 query loop shows up as a function called 500 times). Observing
+ * calls slows every user function call, profiled or not, so it only runs with nebula.call_stats=1.
  */
 void nebula_callstats_minit(void);
 void nebula_callstats_request_start(void);

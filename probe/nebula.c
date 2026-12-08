@@ -44,7 +44,7 @@ PHP_INI_BEGIN()
     STD_PHP_INI_ENTRY("nebula.trigger_key", "", PHP_INI_SYSTEM, OnUpdateString,
         trigger_key, zend_nebula_globals, nebula_globals)
     PHP_INI_ENTRY("nebula.sample_rate", "0", PHP_INI_SYSTEM, OnUpdateSampleRate)
-    STD_PHP_INI_BOOLEAN("nebula.call_stats", "1", PHP_INI_SYSTEM, OnUpdateBool,
+    STD_PHP_INI_BOOLEAN("nebula.call_stats", "0", PHP_INI_SYSTEM, OnUpdateBool,
         call_stats, zend_nebula_globals, nebula_globals)
 PHP_INI_END()
 
@@ -118,21 +118,29 @@ static bool request_wants_profile(void)
     return NEBULA_G(sample_rate) > 0 && next_random() < NEBULA_G(sample_rate);
 }
 
-static const char *request_label(void)
+/* The URI the client asked for (efree it), or the script path in the CLI. */
+static char *request_label(void)
 {
+    /* Behind a front controller, PHP-FPM's request_uri is the script name; REQUEST_URI is the real one. */
+    if (sapi_module.getenv) {
+        char *uri = sapi_getenv("REQUEST_URI", sizeof("REQUEST_URI") - 1);
+        if (uri) {
+            return uri;
+        }
+    }
     if (SG(request_info).request_uri) {
-        return SG(request_info).request_uri;
+        return estrdup(SG(request_info).request_uri);
     }
     if (SG(request_info).path_translated) {
-        return SG(request_info).path_translated;
+        return estrdup(SG(request_info).path_translated);
     }
-    return "";
+    return estrdup("");
 }
 
 static void send_request_begin(void)
 {
     const char *method = SG(request_info).request_method ? SG(request_info).request_method : "";
-    const char *label = request_label();
+    char *label = request_label();
 
     nebula_writer w;
     nebula_writer_init(&w, dgram, sizeof(dgram), NEBULA_MSG_REQUEST_BEGIN);
@@ -143,6 +151,7 @@ static void send_request_begin(void)
     nebula_put_str(&w, sapi_module.name, strlen(sapi_module.name));
     nebula_put_str(&w, method, strlen(method));
     nebula_put_str(&w, label, strlen(label));
+    efree(label);
     nebula_transport_send(&w);
 }
 

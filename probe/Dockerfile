@@ -1,19 +1,12 @@
-ARG PHP_VERSION=8.2-cli
-FROM php:${PHP_VERSION}
+# Builds nebula.so for one PHP version against the official image, and exports only the file:
+#   docker build -f probe/Dockerfile --build-arg PHP_VERSION=8.4 --output type=local,dest=dist probe
+ARG PHP_VERSION=8.4
+FROM php:${PHP_VERSION}-cli AS build
+WORKDIR /src
+COPY . .
+RUN phpize && ./configure --enable-nebula && make -j"$(nproc)" \
+    && test "$(php -d extension=$PWD/modules/nebula.so -r 'echo phpversion("nebula");')" != ""
 
-ARG PROFILE_NAME
-ENV PROFILE_NAME=${PROFILE_NAME}
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends autoconf g++ make \
-    && rm -rf /var/lib/apt/lists/*
-
-RUN mkdir -p /artifacts
-
-WORKDIR /usr/src/nebula/probe
-COPY probe/ ./
-
-RUN phpize \
-    && ./configure --enable-nebula \
-    && make -j"$(nproc)" \
-    && cp modules/nebula.so /artifacts/nebula-${PROFILE_NAME}.so
+FROM scratch
+ARG PHP_VERSION
+COPY --from=build /src/modules/nebula.so /nebula.so

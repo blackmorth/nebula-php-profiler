@@ -45,7 +45,7 @@ static call_stat *stat_for(zend_execute_data *ex)
         return stat;
     }
     char name[NEBULA_MAX_FRAME_NAME];
-    size_t len = nebula_frame_name(ex, false, name, sizeof(name));
+    size_t len = nebula_frame_name(ex, nebula_is_outermost(ex), name, sizeof(name));
     stat = ecalloc(1, sizeof(*stat));
     stat->name = zend_string_init(name, len, 0);
     zend_hash_index_add_new_ptr(&stats, key, stat);

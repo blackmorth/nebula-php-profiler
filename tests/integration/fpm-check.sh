@@ -31,7 +31,7 @@ php -r '
 $r = json_decode(file_get_contents("http://127.0.0.1:8082/api/requests"), true);
 $ids = array_unique(array_column($r, "id"));
 $pids = array_unique(array_column($r, "pid"));
-$ok = count($r) === 8 && count($ids) === 8 && count($pids) > 1 && $r[0]["sapi"] === "fpm-fcgi" && $r[0]["endpoint"] === "GET /web.php";
+$ok = count($r) === 8 && count($ids) === 8 && count($pids) > 1 && $r[0]["sapi"] === "fpm-fcgi" && $r[0]["endpoint"] === "GET /shop/items";
 printf("  %s 8 FastCGI requests profiled from %d workers, %d distinct ids, sapi %s, endpoint %s\n",
     $ok ? "ok  " : "FAIL", count($pids), count($ids), $r[0]["sapi"] ?? "?", $r[0]["endpoint"] ?? "?");
 exit($ok ? 0 : 1);'

@@ -1,0 +1,13 @@
+# Agent image, multi-architecture without emulation: Go cross-compiles on the build platform.
+#   docker build -f docker/agent.Dockerfile -t nebula-agent .
+FROM --platform=$BUILDPLATFORM golang:1.25 AS build
+ARG TARGETOS TARGETARCH VERSION=dev
+WORKDIR /src
+COPY agent/ ./
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o /out/nebula-agent ./cmd/nebula-agent
+
+FROM gcr.io/distroless/static-debian12
+COPY --from=build /out/nebula-agent /usr/bin/nebula-agent
+# Inside a container the interface must listen on every interface; publish it on 127.0.0.1 only.
+ENTRYPOINT ["/usr/bin/nebula-agent", "-socket", "/run/nebula/nebula.sock", "-listen", "0.0.0.0:8082"]

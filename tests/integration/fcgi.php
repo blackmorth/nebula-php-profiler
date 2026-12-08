@@ -18,7 +18,8 @@ function pair(string $name, string $value): string
 $params = [
     'SCRIPT_FILENAME' => $script,
     'SCRIPT_NAME' => '/' . basename($script),
-    'REQUEST_URI' => '/' . basename($script) . '?from=fcgi',
+    // A front controller: the URI the client asked for is not the script name.
+    'REQUEST_URI' => '/shop/items?from=fcgi',
     'QUERY_STRING' => 'from=fcgi',
     'REQUEST_METHOD' => 'GET',
     'SERVER_PROTOCOL' => 'HTTP/1.1',

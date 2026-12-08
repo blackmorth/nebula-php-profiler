@@ -1,253 +1,222 @@
-# Nebula — PHP Sampling Profiler
+# Nebula PHP Profiler
 
-Nebula profile vos applications PHP en production ou en développement **sans modifier votre code**. Il s'active à la requête via un header HTTP ou une variable d'environnement.
+[![CI](https://github.com/blackmorth/nebula-php-profiler/actions/workflows/ci.yml/badge.svg)](https://github.com/blackmorth/nebula-php-profiler/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
----
+A sampling profiler for PHP that you can leave installed in production. Requests that are not profiled run
+at full speed; the ones you mark with a header, an environment variable or a sample rate stream their call
+stacks to a small local agent, which shows flame graphs, call trees and per-function tables in the browser.
+No account, no cloud, no change to your code.
 
-## Comment ça marche en 30 secondes
+![Flame graph of a demo request](docs/images/flame.png)
 
-```
-Votre app PHP
-  └─ nebula.so (extension C)
-        └─ échantillonne la callstack toutes les 1ms
-        └─ envoie les échantillons sur un socket Unix (`/run/nebula/nebula.sock`)
+- **Zero overhead when idle.** The extension hooks nothing on the call path; it only acts on profiled requests.
+- **Sees everything that takes time**: loops without calls, blocking internal calls (`usleep`, database
+  queries, HTTP calls), deep framework stacks (the 128 frames closest to the work are kept).
+- **Per request, per endpoint, or merged**: pick one request, all requests of `GET /products`, or everything.
+- **Exact call counts on demand** (`nebula.call_stats=1`), to expose N+1 loops: "`find()` was called 480 times".
+- **Compare** a request with a baseline, function by function.
+- **Export** folded stacks for `flamegraph.pl`, [speedscope](https://www.speedscope.app) and others.
+- PHP 8.2 to 8.5, PHP-FPM, CLI and the built-in server, Linux amd64 and arm64.
 
-nebula-agent (binaire Go, tourne en fond)
-  └─ lit le socket Unix `/run/nebula/nebula.sock`
-  └─ agrège les stacks
-  └─ expose http://localhost:8082/profile
+## How it works
 
-nebula-ui.html (page HTML, ouvrir dans le navigateur)
-  └─ appelle /profile
-  └─ affiche le call tree interactif
-```
-
-**Aucun daemon permanent côté PHP.** La probe ne fait rien si la requête n'est pas marquée.
-
----
-
-## Installation rapide (bare-metal / VM)
-
-### 1. Récupérer le package
-
-```bash
-# Depuis les releases GitHub
-curl -L https://github.com/blackmorth/nebula/releases/latest/download/nebula-linux-amd64.tar.gz \
-  | tar -xz -C /tmp/nebula
-cd /tmp/nebula
+```mermaid
+flowchart LR
+    subgraph php[PHP-FPM workers]
+        P1[nebula.so]
+        P2[nebula.so]
+    end
+    P1 -- samples, Unix datagrams --> A[nebula-agent]
+    P2 -- non-blocking, dropped if the agent is away --> A
+    A -- http://127.0.0.1:8082 --> B[Browser]
 ```
 
-Contenu :
-```
-nebula-php82.so       ← probe pour PHP 8.2
-nebula-php83.so       ← probe pour PHP 8.3
-nebula-agent          ← daemon collecteur
-nebula-ui.html        ← interface web (fichier seul, aucune dépendance)
-```
+While a request is profiled, a timer thread raises the engine's interrupt flag every millisecond. PHP checks
+that flag at function entries and loop back-edges and lets the extension record the call stack, weighted by
+the time elapsed. Each sample is a single non-blocking `sendto()` on a Unix socket: when the agent is stopped
+or slow, samples are dropped and PHP never waits. The agent keeps the last 500 requests in memory and serves
+the web interface and a JSON API. [docs/protocol.md](docs/protocol.md) describes the wire format.
 
-### 2. Installer la probe PHP
+## Try it in one minute
 
-```bash
-# Repérer le répertoire d'extensions de votre PHP
-EXT_DIR=$(php-config --extension-dir)
-
-# Choisir la bonne version (adapter 82 → 83 si besoin)
-sudo cp nebula-php82.so "$EXT_DIR/nebula.so"
-
-# Activer l'extension
-echo 'extension=nebula.so' | sudo tee /etc/php/8.2/mods-available/nebula.ini
-sudo phpenmod nebula          # Debian/Ubuntu avec PHP packagé
-# ou manuellement :
-# echo 'extension=nebula.so' >> /etc/php/8.2/fpm/php.ini
-
-# Redémarrer PHP
-sudo systemctl restart php8.2-fpm   # FPM
-# sudo systemctl restart apache2    # mod_php
+```sh
+git clone https://github.com/blackmorth/nebula-php-profiler && cd nebula-php-profiler
+make demo   # or: docker compose -f examples/demo/docker-compose.yml up -d --build
+curl -H 'X-Nebula-Profile: 1' http://localhost:8080/products
+curl -H 'X-Nebula-Profile: 1' http://localhost:8080/checkout
 ```
 
-Vérification :
-```bash
-php -m | grep -i nebula
-# → nebula
-```
+Then open <http://localhost:8082>. The demo shop hides an N+1 query loop, a slow helper and a remote call;
+the Functions view shows `ProductRepository::find` called 120 times per page. `DEMO_PORT` and `NEBULA_PORT`
+change the ports.
 
-### 3. Installer et démarrer l'agent
+## Install
 
-```bash
-sudo cp nebula-agent /usr/local/bin/nebula-agent
-sudo chmod +x /usr/local/bin/nebula-agent
+### 1. The agent
 
-# Lancer manuellement (test rapide)
-nebula-agent &
-# L'agent écoute sur :8082 et lit /dev/shm/nebula_shm
-```
+Download a package from the [latest release](https://github.com/blackmorth/nebula-php-profiler/releases/latest):
 
-Pour un démarrage automatique avec systemd :
-
-```bash
-sudo tee /etc/systemd/system/nebula-agent.service << 'UNIT'
-[Unit]
-Description=Nebula Profiler Agent
-After=network.target
-
-[Service]
-ExecStart=/usr/local/bin/nebula-agent
-Restart=on-failure
-User=www-data
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-
-sudo systemctl daemon-reload
+```sh
+sudo apt install ./nebula-agent_1.0.0_amd64.deb      # or: sudo dnf install ./nebula-agent-1.0.0-1.x86_64.rpm
 sudo systemctl enable --now nebula-agent
 ```
 
-### 4. Ouvrir l'UI
+The service creates `/run/nebula/nebula.sock` for PHP and serves the interface on `127.0.0.1:8082`. Without a
+package, the static binary `nebula-agent-linux-amd64` runs anywhere: `nebula-agent -h` lists its options.
 
-Ouvrir **`nebula-ui.html` directement dans votre navigateur** (double-clic ou `file://`).
+With Docker, run the image next to PHP and share the socket directory:
 
-L'UI appelle par défaut `http://localhost:8082/profile`. Si l'agent tourne sur une machine distante, modifier l'URL dans l'interface ou utiliser un tunnel SSH (voir plus bas).
-
----
-
-## Installation via RPM (RHEL / CentOS / Fedora)
-
-```bash
-sudo rpm -ivh nebula-1.x.x-1.x86_64.rpm
+```yaml
+services:
+  nebula:
+    image: ghcr.io/blackmorth/nebula-agent:latest
+    volumes: [nebula-run:/run/nebula]
+    ports: ["127.0.0.1:8082:8082"]
+  php:
+    # your PHP-FPM image, with nebula.so (below)
+    volumes: [nebula-run:/run/nebula]
+volumes:
+  nebula-run:
 ```
 
-Le RPM installe automatiquement :
-- `/usr/local/bin/nebula-agent`
-- `/usr/share/nebula/index.html` (UI)
-- `/usr/share/nebula/nebula-php82.so` et `nebula-php83.so`
-- `/etc/systemd/system/nebula-agent.service`
+### 2. The PHP extension
 
-Puis activer la probe PHP manuellement (étape 2 ci-dessus, les `.so` sont dans `/usr/share/nebula/`).
+Releases ship `nebula-php<version>-linux-<arch>.so` for PHP 8.2 to 8.5 (non-thread-safe builds, glibc 2.34 or
+newer: Debian 12, Ubuntu 22.04, RHEL 9 and later):
 
----
-
-## Déclencher un profil
-
-Nebula ne profile **que les requêtes marquées**. Deux façons :
-
-### Header HTTP (une requête à la fois)
-
-```bash
-curl -H 'X-Nebula-Profile: 1' http://votre-app.local/ma-page
+```sh
+sudo cp nebula-php8.4-linux-amd64.so "$(php-config --extension-dir)/nebula.so"
+sudo cp probe/nebula.ini /etc/php/8.4/fpm/conf.d/90-nebula.ini   # path of your distribution
+sudo systemctl reload php8.4-fpm
+php -m | grep nebula
 ```
 
-Compatible avec tous les reverse proxies. Peut être ajouté dans les DevTools navigateur, Postman, ou un middleware de dev.
+Or build it from source, which also works on Alpine and for any PHP the binaries do not fit:
 
-### Variable d'environnement (profiler tout le process)
-
-```bash
-NEBULA_PROFILE=1 php artisan queue:work
-# ou dans /etc/php/8.2/fpm/pool.d/www.conf :
-# env[NEBULA_PROFILE] = 1
+```sh
+cd probe && phpize && ./configure --enable-nebula && make && sudo make install
 ```
 
-Utile pour les jobs CLI, les workers, ou pour profiler toutes les requêtes d'un pool FPM dédié.
+In a Dockerfile based on the official PHP images (BuildKit fetches the sources of a tag):
 
----
-
-## Lire les résultats
-
-1. Déclencher quelques requêtes marquées.
-2. Ouvrir `nebula-ui.html` dans le navigateur.
-3. Cliquer **Load Profile**.
-
-L'UI affiche le call tree avec le temps wall-time cumulé par frame. Les nœuds sont triés par temps décroissant. Le tooltip de chaque nœud affiche le temps total (inclusif) et le temps propre (self).
-
-Vous pouvez aussi interroger l'API directement :
-
-```bash
-curl http://localhost:8082/profile | jq '.tree'
+```dockerfile
+ADD https://github.com/blackmorth/nebula-php-profiler.git#v1.0.0:probe /usr/src/nebula
+RUN cd /usr/src/nebula && phpize && ./configure --enable-nebula && make -j"$(nproc)" && make install \
+    && cp nebula.ini "$PHP_INI_DIR/conf.d/nebula.ini"
 ```
 
----
+## Profile a request
 
-## Machine distante : accès sans exposer le port 8082
-
-L'agent écoute en local. Pour y accéder depuis votre poste :
-
-```bash
-ssh -L 8082:127.0.0.1:8082 user@votre-vm
-```
-
-Puis ouvrir `nebula-ui.html` localement — elle appellera `localhost:8082` qui est tunnelé vers la VM.
-
----
-
-## Développement local avec Docker
-
-Pour travailler sur Nebula lui-même (pas pour profiler votre app) :
-
-```bash
-# Démarrer la stack complète (PHP + Caddy + Agent)
-make dev-up
-
-# URLs disponibles :
-#   App PHP de test → http://localhost:8080
-#   UI              → http://localhost:8081
-#   API agent       → http://localhost:8082/profile
-
-# Arrêter
-make dev-down
-```
-
-La stack Docker est réservée au développement de Nebula. Pour profiler votre propre application, utiliser l'installation bare-metal ci-dessus.
-
----
-
-## Builder depuis les sources
-
-### Prérequis
-
-- Docker (pour compiler la probe C dans un environnement reproductible)
-- Go 1.22+ (pour compiler l'agent localement si souhaité)
-- `rpmbuild` pour la cible RPM : `sudo dnf install rpm-build`
-
-### Commandes
-
-```bash
-make probe-all          # Compiler nebula.so pour PHP 8.2 et 8.3 → dist/
-make agent-binary       # Compiler nebula-agent → dist/
-make package-tar        # Tout builder + .tar.gz → packages/
-make package-rpm        # Tout builder + .rpm   → packages/
-make package            # Les deux
-VERSION=1.2.3 make package   # Avec version explicite
-```
-
-### Structure du repo
-
-```
-probe/          Extension PHP en C (la sonde)
-agent/          Agent Go (collecteur + API)
-ui/             Interface web (index.html standalone)
-app/            Mini app PHP de test
-packaging/      nebula.spec.tpl (template RPM)
-dist/           Artefacts compilés (gitignored)
-packages/       Packages finaux .tar.gz / .rpm (gitignored)
-```
-
----
-
-## Dépannage
-
-| Symptôme | Vérification |
+| How | When |
 |---|---|
-| `php -m` ne liste pas nebula | `php --ini` pour trouver le bon php.ini ; vérifier que `extension_dir` pointe vers le bon dossier |
-| L'UI reste vide | `curl localhost:8082/profile` — si erreur de connexion, l'agent n'est pas démarré |
-| Pas de données dans le profil | Les requêtes ont-elles le header `X-Nebula-Profile: 1` ? Vérifier avec `curl -v` |
-| `/run/nebula/nebula.sock` absent | L'agent n'a pas créé le socket — vérifier ses logs puis la conf `nebula.socket_path` |
-| Agent refuse de démarrer | `journalctl -u nebula-agent -n 50` |
+| `X-Nebula-Profile: 1` header | one web request, from curl, the browser dev tools, Postman… |
+| `NEBULA_PROFILE=1` environment variable | CLI scripts, workers, or a whole FPM pool (`env[NEBULA_PROFILE] = 1`) |
+| `nebula.sample_rate=0.01` | continuous profiling of 1 request in 100, no header needed |
 
----
+In production, set `nebula.trigger_key`: the header must then carry that exact value, so visitors cannot turn
+profiling on.
 
-## Limitations connues
+```sh
+curl -H 'X-Nebula-Profile: my-secret-key' https://example.com/slow-page
+NEBULA_PROFILE=1 php bin/console app:import
+```
 
-- La probe est **Linux uniquement** (utilise les sockets Unix pour transporter les échantillons).
-- Le profiling est par **wall time**, pas CPU time — les attentes I/O apparaissent dans le profil.
-- Les stacks PHP dépassant ~60 frames sont tronquées (marquées `[truncated]` dans l'UI).
-- Un seul agent par instance de socket (par défaut `/run/nebula/nebula.sock`).
+## Settings
+
+| INI setting | Default | Meaning |
+|---|---|---|
+| `nebula.enabled` | `1` | `0` disables the extension entirely |
+| `nebula.sample_interval_us` | `1000` | time between samples, in microseconds (minimum 100); 5000–10000 for long workers |
+| `nebula.socket_path` | `/run/nebula/nebula.sock` | socket of the agent (`NEBULA_SOCKET` overrides it) |
+| `nebula.trigger_key` | empty | when set, the header must equal it |
+| `nebula.sample_rate` | `0` | share of requests profiled without a trigger, from 0 to 1 |
+| `nebula.call_stats` | `0` | exact call counts per function; costs on every call, see below |
+
+| Agent option | Default | Meaning |
+|---|---|---|
+| `-socket` | `/run/nebula/nebula.sock` | socket to create (`NEBULA_SOCKET`) |
+| `-socket-mode` | `0666` | permissions of the socket; PHP workers must be able to write |
+| `-listen` | `127.0.0.1:8082` | interface and API (`NEBULA_LISTEN`) |
+| `-max-requests` | `500` | requests kept in memory, oldest dropped first |
+
+## Reading the profile
+
+![Functions view](docs/images/functions.png)
+
+- **Flame graph**: wider is slower. Click a frame to zoom, type in the search box to highlight a function.
+- **Call tree**: the same data as an expandable table, opened along the hot path.
+- **Functions**: self time (spent in the function itself), inclusive time (with what it called) and CPU time,
+  all sampled; with `nebula.call_stats=1`, also the exact number of calls, the time per call and the slowest call.
+- **Endpoints**: requests grouped by method and path, ranked by total time, with p95 and peak memory.
+- **Compare**: per-function difference between a baseline request and the current selection.
+
+Wall time is sampled: a function shorter than the interval appears only when a tick lands in it, and the
+times are multiples of the interval. CPU time is the CPU used between two samples, charged to the later one.
+Time inside a blocking internal call is charged to that call (`usleep`) or, depending on the PHP version, to
+the PHP function that made it.
+
+## Overhead
+
+`fib(30)`, about 2.7 million function calls, median of 7 runs on PHP 8.4 (`make bench` reproduces it):
+
+| Configuration | Time | |
+|---|---|---|
+| without the extension | 44.9 ms | |
+| extension loaded, request not profiled | 44.5 ms | no measurable cost |
+| profiled, 1 ms interval | 45.8 ms | +2% |
+| profiled, 10 ms interval | 44.5 ms | within noise |
+| `call_stats=1`, request not profiled | 78.2 ms | +75% on every request |
+| `call_stats=1`, profiled | 203 ms | ×4.5 |
+
+This benchmark is nothing but function calls, the worst case for `call_stats`; a typical web request spends
+most of its time elsewhere. Still, keep `call_stats` for development or a dedicated FPM pool.
+
+## API
+
+Every view of the interface is a JSON endpoint of the agent. Request ids are strings: they exceed the
+integers JavaScript represents exactly.
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/status` | version, requests kept, samples, losses |
+| `GET /api/requests?endpoint=&limit=` | latest requests, newest first |
+| `GET /api/requests/{id}` | one request |
+| `GET /api/profile?requests=id,id` or `?endpoint=GET /path` | merged call tree (no parameter: all requests) |
+| `GET /api/functions?…` | per-function table, same selectors |
+| `GET /api/endpoints` | statistics per endpoint |
+| `GET /api/collapsed?…` | folded stacks, one `frame;frame value` line per stack (microseconds) |
+| `POST /api/reset` | forgets every request |
+
+## Security
+
+- The agent listens on `127.0.0.1` only. Reach a remote one through an SSH tunnel:
+  `ssh -L 8082:127.0.0.1:8082 server`. Profiles reveal code paths and URLs: do not expose the port.
+- Set `nebula.trigger_key` in production.
+- Any local user who can write to the socket can send samples to the agent; restrict it with
+  `-socket-mode 0660` and a shared group if that matters on your server.
+
+## Limitations
+
+- Non-thread-safe PHP only (PHP-FPM, CLI, Apache prefork); the build refuses ZTS. FrankenPHP and other
+  threaded servers are not supported.
+- Linux only (Unix datagram sockets, `clock_nanosleep`).
+- Stacks deeper than 128 frames keep the 128 closest to the work, under a `[truncated]` root.
+- Recursion is counted once per stack in inclusive times; call counts (`call_stats`) count every call.
+
+## Development
+
+```sh
+make test          # Go unit tests
+make lint          # gofmt and go vet
+make integration   # builds the extension and profiles real scripts on PHP 8.2-8.5, CLI and FPM (Docker)
+make bench         # overhead table above
+make probes agent  # release artefacts in dist/
+```
+
+The extension is in `probe/` (C), the agent in `agent/` (Go, standard library only), the interface in
+`agent/internal/server/ui/` (plain HTML, CSS and JavaScript, embedded in the agent binary).
+
+## License
+
+MIT, see [LICENSE](LICENSE).

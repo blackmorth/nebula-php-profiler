@@ -1,6 +1,0 @@
-#!/bin/sh
-# %preun — avant désinstallation RPM
-if [ "$1" -eq 0 ]; then
-    systemctl stop    nebula-agent 2>/dev/null || true
-    systemctl disable nebula-agent 2>/dev/null || true
-fi

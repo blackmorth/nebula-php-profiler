@@ -54,7 +54,7 @@ size_t nebula_frame_name(zend_execute_data *ex, bool outermost, char *out, size_
     return copy_name(out, cap, "{unknown}", 9, NULL, 0);
 }
 
-static bool is_outermost(zend_execute_data *ex)
+bool nebula_is_outermost(zend_execute_data *ex)
 {
     for (zend_execute_data *prev = ex->prev_execute_data; prev; prev = prev->prev_execute_data) {
         if (prev->func) {
@@ -97,7 +97,7 @@ bool nebula_send_sample(zend_execute_data *ex, uint32_t weight)
     }
     char name[NEBULA_MAX_FRAME_NAME];
     for (int i = (int)kept - 1; i >= 0; i--) {
-        bool outermost = !truncated && i == (int)kept - 1 && is_outermost(frames[i]);
+        bool outermost = !truncated && i == (int)kept - 1 && nebula_is_outermost(frames[i]);
         size_t len = nebula_frame_name(frames[i], outermost, name, sizeof(name));
         nebula_put_str(&w, name, len);
     }
