@@ -1,5 +1,6 @@
 # Debian and RPM packages of the agent, built by the release workflow:
-#   VERSION=1.0.0 ARCH=amd64 nfpm package -f packaging/nfpm.yaml -p deb -t dist/
+#   cp dist/agent/nebula-agent-linux-amd64 dist/package/nebula-agent
+#   VERSION=1.0.0 ARCH=amd64 nfpm package -f packaging/nfpm.yaml -p deb -t dist/agent/
 name: nebula-agent
 arch: ${ARCH}
 platform: linux
@@ -14,7 +15,8 @@ vendor: Nebula PHP Profiler
 homepage: https://github.com/blackmorth/nebula-php-profiler
 license: MIT
 contents:
-  - src: dist/agent/nebula-agent-linux-${ARCH}
+  # The release workflow copies the binary of the architecture being packaged here.
+  - src: dist/package/nebula-agent
     dst: /usr/bin/nebula-agent
     file_info:
       mode: 0755

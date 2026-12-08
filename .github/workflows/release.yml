@@ -39,7 +39,9 @@ jobs:
       - name: deb and rpm packages
         run: |
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.43.0
+          mkdir -p dist/package
           for arch in amd64 arm64; do
+            cp dist/agent/nebula-agent-linux-$arch dist/package/nebula-agent
             for format in deb rpm; do
               VERSION=${GITHUB_REF_NAME#v} ARCH=$arch "$(go env GOPATH)/bin/nfpm" package -f packaging/nfpm.yaml -p $format -t dist/agent/
             done
