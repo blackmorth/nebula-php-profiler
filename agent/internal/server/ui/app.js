@@ -8,6 +8,7 @@ const state = {
   requests: [],
   endpoint: '',            // filter of the request list
   scope: { kind: 'all' },  // or { kind: 'request', id }
+  unfoldHotPath: false,    // set by a link ending in &hot
   view: 'flame',
   signature: '',           // changes when new data arrived for the scope
   profile: null,
@@ -144,6 +145,7 @@ function selectScope(scope) {
   state.zoom = null;
   state.expanded.clear();
   state.signature = '';
+  writeHash();
   refreshList().catch(showError);
 }
 
@@ -154,7 +156,9 @@ async function loadView() {
   const suffix = q ? '?' + q : '';
   if (state.view === 'flame' || state.view === 'tree') {
     state.profile = await api('api/profile?' + [q, state.group ? 'group=1' : ''].filter(Boolean).join('&'));
-    if (state.view === 'flame') drawFlame(); else renderTree();
+    if (state.view === 'flame') drawFlame();
+    else if (state.unfoldHotPath) { state.unfoldHotPath = false; expandHotPath(); }
+    else renderTree();
   } else if (state.view === 'functions') {
     renderFunctions(await api('api/functions' + suffix));
   } else if (state.view === 'endpoints') {
@@ -166,10 +170,29 @@ async function loadView() {
 
 const VIEWS = ['flame', 'tree', 'functions', 'endpoints', 'compare'];
 
+// The hash is a link to what is on screen: #view, then &request=ID when one request is selected,
+// and &hot on an opened link to unfold the call tree along its most expensive path.
+function writeHash() {
+  let hash = '#' + state.view;
+  if (state.scope.kind === 'request') hash += '&request=' + encodeURIComponent(state.scope.id);
+  if (location.hash !== hash) history.replaceState(null, '', hash);
+}
+
+function applyHash() {
+  const [view, ...rest] = location.hash.slice(1).split('&');
+  const params = new URLSearchParams(rest.join('&'));
+  if (params.has('request')) {
+    state.scope = { kind: 'request', id: params.get('request') };
+    state.signature = '';
+  }
+  state.unfoldHotPath = params.has('hot');
+  showView(view);
+}
+
 function showView(view) {
   if (!VIEWS.includes(view)) view = 'flame';
   state.view = view;
-  if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
+  writeHash();
   for (const tab of document.querySelectorAll('nav button')) tab.setAttribute('aria-selected', String(tab.dataset.view === view));
   for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== 'view-' + view;
   loadView().catch(showError);
@@ -570,8 +593,8 @@ function init() {
   bindSort('cmp-table', drawCompare);
   $('#baseline').addEventListener('change', () => renderCompare().catch(showError));
 
-  window.addEventListener('hashchange', () => showView(location.hash.slice(1)));
-  if (location.hash) showView(location.hash.slice(1));
+  window.addEventListener('hashchange', applyHash);
+  if (location.hash) applyHash();
   refreshList().catch(showError);
   setInterval(() => { if ($('#auto').checked && !document.hidden) refreshList().catch(showError); }, 2000);
 }

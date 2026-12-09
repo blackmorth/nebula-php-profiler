@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Links to what is on screen: the address keeps the view and the selected request
+  (`#tree&request=ID`); adding `&hot` unfolds the call tree along the most expensive path.
+- `install.sh`: PHP 8.5 quotes the paths printed by `php --ini`.
+
 ## 1.2.0
 
 - Thread-safe PHP: FrankenPHP in classic and in worker mode, where each request served by the worker script
