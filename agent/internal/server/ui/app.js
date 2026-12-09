@@ -931,9 +931,16 @@ function layoutGraph(nodes, edges) {
   return { layers, back };
 }
 
+// The call tree with memory allocated in place of time, for the call graph in memory mode.
+function memoryTree(node) {
+  return { ...node, wall_ns: node.mem_bytes || 0, self_ns: node.self_mem_bytes || 0, children: (node.children || []).map(memoryTree) };
+}
+
 function drawGraph() {
   const svg = $('#graph');
-  const root = state.profile && state.profile.tree;
+  const tree = state.profile && state.profile.tree;
+  const root = tree && state.metric === 'memory' ? memoryTree(tree) : tree;
+  const fmtSize = state.metric === 'memory' ? fmtBytes : fmtNs;
   if (!root || !root.wall_ns) { svg.replaceChildren(); return; }
   const total = root.wall_ns;
   const threshold = Number($('#graph-threshold').value) * total;
@@ -981,7 +988,7 @@ function drawGraph() {
     const path = svgEl('path', {
       d, class: 'edge' + (isHot ? ' hot' : ''), 'stroke-width': isHot ? Math.max(width, 2.5) : width,
       'marker-end': isHot ? 'url(#arrow-hot)' : 'url(#arrow)', 'data-from': e.from, 'data-to': e.to,
-    }, svgEl('title', {}, `${e.from} → ${e.to}\n${fmtNs(e.wall_ns)} (${fmtPct(e.wall_ns, total)})`));
+    }, svgEl('title', {}, `${e.from} → ${e.to}\n${fmtSize(e.wall_ns)} (${fmtPct(e.wall_ns, total)})`));
     edgeLayer.append(path);
   }
 
@@ -998,7 +1005,7 @@ function drawGraph() {
       svgEl('rect', { width: 5, height: NODE_H, rx: 2, fill: color }),
       svgEl('rect', { x: 5, y: NODE_H - 3, width: Math.max(1, (n.w - 5) * n.self_ns / Math.max(n.wall_ns, 1)), height: 3, class: 'self' }),
       svgEl('text', { x: 12, y: 15, class: 'label' }, label.length > maxChars ? label.slice(0, maxChars - 1) + '…' : label),
-      svgEl('text', { x: 12, y: 30, class: 'figures' }, `${fmtPct(n.wall_ns, total)} · ${fmtNs(n.wall_ns)}` + (n.self_ns >= total * 0.01 ? ` · self ${fmtPct(n.self_ns, total)}` : '')));
+      svgEl('text', { x: 12, y: 30, class: 'figures' }, `${fmtPct(n.wall_ns, total)} · ${fmtSize(n.wall_ns)}` + (n.self_ns >= total * 0.01 ? ` · self ${fmtPct(n.self_ns, total)}` : '')));
     g.addEventListener('mousemove', (ev) => showTooltip(ev, n));
     g.addEventListener('mouseleave', () => { $('#tooltip').hidden = true; });
     g.addEventListener('click', (ev) => { ev.stopPropagation(); selectGraphNode(graph.selected === n.name ? null : n.name); });
@@ -1199,7 +1206,15 @@ function init() {
   bindGraph();
   bindTimeline();
   bindBookmarklet();
-  $('#flame-metric').addEventListener('change', (e) => { state.metric = e.target.value; state.zoom = null; drawFlame(); });
+  for (const select of document.querySelectorAll('select.metric')) {
+    select.addEventListener('change', () => {
+      state.metric = select.value;
+      for (const other of document.querySelectorAll('select.metric')) other.value = state.metric;
+      state.zoom = null;
+      graph.placed = false;
+      if (state.view === 'graph') drawGraph(); else drawFlame();
+    });
+  }
   $('#io-search').addEventListener('input', () => lastIO && renderIO(lastIO));
   $('#io-kind').addEventListener('change', () => lastIO && renderIO(lastIO));
   bindSort('io-table', () => lastIO && renderIO(lastIO));

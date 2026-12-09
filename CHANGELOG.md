@@ -8,7 +8,8 @@
   HTTP loops (N+1); HTTP calls that all fail; slow queries; many file reads or checks; sleeps; external
   commands. The probe reports the settings they need in a new message (type 8). `GET /api/recommendations`.
 - Memory per function: the memory gained between two samples is charged to the stack that ran, for a flame
-  graph sized by memory allocated (who allocates), and Memory columns in the call tree and Functions view.
+  graph and a call graph sized by memory allocated (who allocates), and Memory columns in the call tree and
+  Functions view.
 - Timeline view: one request over time as a flame chart, above lanes with its I/O on the same axis.
   `GET /api/timeline/{id}`.
 - More waits recorded: Redis (phpredis) and Memcached commands, AMQP messages, external commands (`proc_open`,

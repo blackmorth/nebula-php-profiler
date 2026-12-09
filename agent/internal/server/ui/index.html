@@ -62,7 +62,7 @@
 
     <div id="view-flame" class="view">
       <div class="toolbar">
-        <select id="flame-metric" aria-label="Measure">
+        <select id="flame-metric" class="metric" aria-label="Measure">
           <option value="wall">Wall time</option>
           <option value="memory">Memory allocated</option>
         </select>
@@ -89,6 +89,10 @@
 
     <div id="view-graph" class="view" hidden>
       <div class="toolbar">
+        <select class="metric" aria-label="Measure">
+          <option value="wall">Wall time</option>
+          <option value="memory">Memory allocated</option>
+        </select>
         <label>Show calls above <select id="graph-threshold" aria-label="Smallest call shown">
           <option value="0.005">0.5%</option><option value="0.01">1%</option><option value="0.02" selected>2%</option><option value="0.05">5%</option>
         </select></label>

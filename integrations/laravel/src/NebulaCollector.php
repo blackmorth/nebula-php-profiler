@@ -10,7 +10,7 @@ use DebugBar\DataCollector\Renderable;
 /**
  * Adds a "Nebula" tab to Laravel Debugbar (php-debugbar), linking to the Nebula profile of the same request.
  *
- *     \Debugbar::addCollector(new \Nebula\Laravel\NebulaCollector(env('NEBULA_UI_URL')));
+ *     app('debugbar')->addCollector(new \Nebula\Laravel\NebulaCollector(env('NEBULA_UI_URL')));
  */
 final class NebulaCollector extends DataCollector implements Renderable
 {

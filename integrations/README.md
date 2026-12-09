@@ -20,7 +20,8 @@ The toolbar shows a **Nebula** item; its link opens the profile on the hot path.
 Copy `laravel/` into the project (or require it as a path repository), then in a service provider:
 
 ```php
-if (class_exists(\Barryvdh\Debugbar\Facades\Debugbar::class)) {
-    \Barryvdh\Debugbar\Facades\Debugbar::addCollector(new \Nebula\Laravel\NebulaCollector(env('NEBULA_UI_URL')));
+// in boot(); 'debugbar' is bound by barryvdh/laravel-debugbar 3 and 4
+if ($this->app->bound('debugbar')) {
+    $this->app->make('debugbar')->addCollector(new \Nebula\Laravel\NebulaCollector(env('NEBULA_UI_URL')));
 }
 ```

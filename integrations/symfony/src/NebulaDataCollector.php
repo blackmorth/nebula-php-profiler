@@ -31,6 +31,11 @@ final class NebulaDataCollector extends AbstractDataCollector
         ];
     }
 
+    public function getName(): string
+    {
+        return self::NAME; // the id of the data_collector tag; the default is the class name
+    }
+
     public static function getTemplate(): ?string
     {
         return '@Nebula/collector.html.twig';
