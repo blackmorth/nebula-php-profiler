@@ -162,3 +162,19 @@ func TestRequestStates(t *testing.T) {
 		t.Errorf("finished request: %s, want done", got)
 	}
 }
+
+func TestAReusedIDStartsANewRequest(t *testing.T) {
+	s := NewStore(10)
+	s.Apply(&protocol.RequestBegin{RequestID: 5, Method: "GET", URI: "/old", IntervalNs: 1_000_000})
+	s.Apply(&protocol.Sample{RequestID: 5, Weight: 4, Frames: []string{"{main}", "oldWork"}})
+	s.Apply(&protocol.RequestEnd{RequestID: 5, WallNs: 4_000_000})
+	// PHP restarted: the same thread id and counter value name another request.
+	s.Apply(&protocol.RequestBegin{RequestID: 5, Method: "GET", URI: "/new", IntervalNs: 1_000_000})
+	got, _ := s.Request(5)
+	if got.URI != "/new" || got.Done || got.Samples != 0 {
+		t.Errorf("the new request must not inherit the old one: %+v", got)
+	}
+	if n := len(s.Requests("", 0)); n != 1 {
+		t.Errorf("requests listed: %d, want 1", n)
+	}
+}

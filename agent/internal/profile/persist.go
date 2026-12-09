@@ -75,7 +75,7 @@ func fromSaved(s *savedRequest) *Request {
 		// A request saved before its end will never end: its process was gone.
 		Superseded: !s.Done,
 		stacks:     make(map[string]*Stack, len(s.Stacks)), calls: s.Calls, frames: s.Frames, events: s.Events,
-		saved: true,
+		saved: true, begun: true,
 	}
 	for _, st := range s.Stacks {
 		r.stacks[strings.Join(st.Frames, frameSeparator)] = st

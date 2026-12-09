@@ -71,15 +71,20 @@ static PHP_GINIT_FUNCTION(nebula)
 }
 
 /* xorshift64*: enough to draw requests for nebula.sample_rate, and independent of the PHP random API. */
-static double next_random(void)
+static uint64_t next_random_bits(void)
 {
     if (random_state == 0) {
-        random_state = nebula_mono_ns() ^ ((uint64_t)thread_id() << 32) ^ 0x9E3779B97F4A7C15ULL;
+        random_state = nebula_mono_ns() ^ nebula_wall_ns() ^ ((uint64_t)thread_id() << 32) ^ 0x9E3779B97F4A7C15ULL;
     }
     random_state ^= random_state >> 12;
     random_state ^= random_state << 25;
     random_state ^= random_state >> 27;
-    return (double)((random_state * 0x2545F4914F6CDD1DULL) >> 11) / 9007199254740992.0;
+    return random_state * 0x2545F4914F6CDD1DULL;
+}
+
+static double next_random(void)
+{
+    return (double)(next_random_bits() >> 11) / 9007199254740992.0;
 }
 
 static bool flag_set(const char *value)
@@ -302,7 +307,17 @@ static void unit_begin(const char *unit_label)
         interval_us = 100;
     }
     /* Request ids are unique across the workers of a pool and the threads of a process: thread id in the high half. */
-    nebula_request.id = ((uint64_t)thread_id() << 32) | ++request_counter;
+    /*
+     * The counter starts at a random value: a restarted PHP reuses thread ids (all the more in a container), and
+     * the agent may still hold, or have saved on disk, the requests of the previous process.
+     */
+    if (request_counter == 0) {
+        request_counter = (uint32_t)next_random_bits();
+    }
+    if (++request_counter == 0) {
+        request_counter = 1;
+    }
+    nebula_request.id = ((uint64_t)thread_id() << 32) | request_counter;
     nebula_request.interval_ns = (uint64_t)interval_us * 1000;
     nebula_request.samples = 0;
     nebula_request.dropped = 0;

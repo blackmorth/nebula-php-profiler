@@ -17,6 +17,8 @@
   link** copies it; adding `&hot` unfolds the call tree along the most expensive path.
 - `-ui-password` (or `NEBULA_UI_PASSWORD`) protects the interface and the API, for an agent others can reach.
 - `install.sh`: PHP 8.5 quotes the paths printed by `php --ini`.
+- Request ids start from a random counter in each PHP thread, and the agent takes a second begin with the same id
+  for a new request: a restarted PHP reuses thread ids, and its requests mixed with the previous process's.
 
 ## 1.2.0
 

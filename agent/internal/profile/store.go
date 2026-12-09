@@ -69,6 +69,7 @@ type Request struct {
 	EventsDropped uint64
 
 	saved bool // written to the data directory, see Persist
+	begun bool // its begin message arrived
 }
 
 // maxEvents bounds the events kept per request, as the probe does (MAX_EVENTS in probe/io.c).
@@ -151,7 +152,12 @@ func (s *Store) Apply(msg any) {
 	defer s.mu.Unlock()
 	switch m := msg.(type) {
 	case *protocol.RequestBegin:
+		// The id of a request already begun: a restarted PHP reused it. The old profile gives way.
+		if old, ok := s.requests[m.RequestID]; ok && old.begun {
+			s.forget(m.RequestID)
+		}
 		r := s.request(m.RequestID)
+		r.begun = true
 		r.PID, r.SAPI, r.Method, r.URI = m.PID, m.SAPI, m.Method, m.URI
 		r.Endpoint = EndpointOf(m.Method, m.URI)
 		r.Start = time.Unix(0, int64(m.StartUnixNs))
@@ -239,6 +245,18 @@ func (s *Store) request(id uint64) *Request {
 	s.order = append(s.order, id)
 	s.evictOverCapacity()
 	return r
+}
+
+// forget drops one request and its file.
+func (s *Store) forget(id uint64) {
+	delete(s.requests, id)
+	s.forgetFile(id)
+	for i, other := range s.order {
+		if other == id {
+			s.order = append(s.order[:i], s.order[i+1:]...)
+			break
+		}
+	}
 }
 
 func (s *Store) evictOverCapacity() {
