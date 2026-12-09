@@ -137,10 +137,17 @@ static char *request_label(void)
     return estrdup("");
 }
 
-static void send_request_begin(void)
+/* label: the name given to nebula_start(), or NULL for the request itself. */
+static void send_request_begin(const char *unit_label)
 {
-    const char *method = SG(request_info).request_method ? SG(request_info).request_method : "";
-    char *label = request_label();
+    const char *method = "";
+    char *label;
+    if (unit_label) {
+        label = estrdup(unit_label);
+    } else {
+        method = SG(request_info).request_method ? SG(request_info).request_method : "";
+        label = request_label();
+    }
 
     nebula_writer w;
     nebula_writer_init(&w, dgram, sizeof(dgram), NEBULA_MSG_REQUEST_BEGIN);
@@ -187,13 +194,9 @@ static PHP_MSHUTDOWN_FUNCTION(nebula)
     return SUCCESS;
 }
 
-static PHP_RINIT_FUNCTION(nebula)
+/* A profiled unit is a request, or a job of a long-running script delimited by nebula_start(). */
+static void unit_begin(const char *unit_label)
 {
-    nebula_request.active = false;
-    if (!request_wants_profile()) {
-        return SUCCESS;
-    }
-
     const char *env_socket = getenv("NEBULA_SOCKET");
     nebula_transport_open(flag_set(env_socket) ? env_socket : NEBULA_G(socket_path));
 
@@ -210,18 +213,17 @@ static PHP_RINIT_FUNCTION(nebula)
     nebula_request.start_cpu_ns = nebula_cpu_ns();
     nebula_request.active = true;
 
-    send_request_begin();
+    send_request_begin(unit_label);
     if (NEBULA_G(call_stats)) {
         nebula_callstats_request_start();
     }
     nebula_sampler_start(nebula_request.interval_ns);
-    return SUCCESS;
 }
 
-static PHP_RSHUTDOWN_FUNCTION(nebula)
+static void unit_end(void)
 {
     if (!nebula_request.active) {
-        return SUCCESS;
+        return;
     }
     nebula_sampler_stop();
     nebula_request.active = false;
@@ -229,8 +231,63 @@ static PHP_RSHUTDOWN_FUNCTION(nebula)
         nebula_callstats_request_end(nebula_request.id);
     }
     send_request_end();
+}
+
+static PHP_RINIT_FUNCTION(nebula)
+{
+    nebula_request.active = false;
+    if (request_wants_profile()) {
+        unit_begin(NULL);
+    }
     return SUCCESS;
 }
+
+static PHP_RSHUTDOWN_FUNCTION(nebula)
+{
+    unit_end();
+    return SUCCESS;
+}
+
+/*
+ * nebula_start(string $label): bool
+ * Ends the profile in progress, if any, and starts one named $label when this unit of work is to be
+ * profiled: same decision as for a request (NEBULA_PROFILE, trigger header, nebula.sample_rate).
+ * Meant for workers and other long-running scripts, which would otherwise make a single profile.
+ */
+PHP_FUNCTION(nebula_start)
+{
+    zend_string *label;
+    ZEND_PARSE_PARAMETERS_START(1, 1)
+        Z_PARAM_STR(label)
+    ZEND_PARSE_PARAMETERS_END();
+
+    unit_end();
+    if (!request_wants_profile()) {
+        RETURN_FALSE;
+    }
+    unit_begin(ZSTR_VAL(label));
+    RETURN_TRUE;
+}
+
+/* nebula_stop(): void, ends the profile in progress, if any. */
+PHP_FUNCTION(nebula_stop)
+{
+    ZEND_PARSE_PARAMETERS_NONE();
+    unit_end();
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_nebula_start, 0, 1, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, label, IS_STRING, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_nebula_stop, 0, 0, IS_VOID, 0)
+ZEND_END_ARG_INFO()
+
+static const zend_function_entry nebula_functions[] = {
+    PHP_FE(nebula_start, arginfo_nebula_start)
+    PHP_FE(nebula_stop, arginfo_nebula_stop)
+    PHP_FE_END
+};
 
 static PHP_MINFO_FUNCTION(nebula)
 {
@@ -244,7 +301,7 @@ static PHP_MINFO_FUNCTION(nebula)
 zend_module_entry nebula_module_entry = {
     STANDARD_MODULE_HEADER,
     "nebula",
-    NULL,
+    nebula_functions,
     PHP_MINIT(nebula),
     PHP_MSHUTDOWN(nebula),
     PHP_RINIT(nebula),

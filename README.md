@@ -58,7 +58,7 @@ change the ports.
 Download a package from the [latest release](https://github.com/blackmorth/nebula-php-profiler/releases/latest):
 
 ```sh
-sudo apt install ./nebula-agent_1.0.0_amd64.deb      # or: sudo dnf install ./nebula-agent-1.0.0-1.x86_64.rpm
+sudo apt install ./nebula-agent_1.1.0_amd64.deb      # or: sudo dnf install ./nebula-agent-1.1.0-1.x86_64.rpm
 sudo systemctl enable --now nebula-agent
 ```
 
@@ -101,7 +101,7 @@ cd probe && phpize && ./configure --enable-nebula && make && sudo make install
 In a Dockerfile based on the official PHP images (BuildKit fetches the sources of a tag):
 
 ```dockerfile
-ADD https://github.com/blackmorth/nebula-php-profiler.git#v1.0.0:probe /usr/src/nebula
+ADD https://github.com/blackmorth/nebula-php-profiler.git#v1.1.0:probe /usr/src/nebula
 RUN cd /usr/src/nebula && phpize && ./configure --enable-nebula && make -j"$(nproc)" && make install \
     && cp nebula.ini "$PHP_INI_DIR/conf.d/nebula.ini"
 ```
@@ -121,6 +121,28 @@ profiling on.
 curl -H 'X-Nebula-Profile: my-secret-key' https://example.com/slow-page
 NEBULA_PROFILE=1 php bin/console app:import
 ```
+
+### Command-line scripts and workers
+
+A CLI script is profiled from start to finish, like a request; it shows up under its path. A worker that runs
+for hours (queue consumer, daemon, ReactPHP loop) would make a single endless profile, so mark each job:
+
+```php
+while ($message = $queue->next()) {
+    nebula_start('job ' . $message::class); // ends the previous profile, starts this one
+    $handler->handle($message);
+}
+nebula_stop();
+```
+
+`nebula_start()` profiles the job only when the process would be profiled (`NEBULA_PROFILE`, or the
+`nebula.sample_rate` draw, made again for each job) and returns whether it does; without the extension, guard
+the calls with `function_exists('nebula_start')`; [`probe/nebula.stub.php`](probe/nebula.stub.php) declares them for IDEs. Jobs are grouped by their name in the Endpoints view.
+Their peak memory is that of the process so far.
+
+While a request or job runs, the list shows it as **running** with its samples so far; one whose process
+was killed or crashed turns **interrupted** after three seconds without news. A child of `pcntl_fork()` does
+not carry on its parent's profile.
 
 ## Settings
 
@@ -203,6 +225,8 @@ integers JavaScript represents exactly.
 - Linux only (Unix datagram sockets, `clock_nanosleep`).
 - Stacks deeper than 128 frames keep the 128 closest to the work, under a `[truncated]` root.
 - Recursion is counted once per stack in inclusive times; call counts (`call_stats`) count every call.
+- Time inside a blocking call (a long `sleep`, a query) is recorded when the call returns, charged to the
+  function that made it.
 
 ## Development
 

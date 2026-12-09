@@ -44,6 +44,10 @@ size_t nebula_frame_name(zend_execute_data *ex, bool outermost, char *out, size_
         }
         return copy_name(out, cap, ZSTR_VAL(fn), ZSTR_LEN(fn), NULL, 0);
     }
+    /* Code of eval(), and of php -r, which runs it the same way with no script around it. */
+    if (func->type == ZEND_EVAL_CODE) {
+        return outermost ? copy_name(out, cap, "{main}", 6, NULL, 0) : copy_name(out, cap, "eval()", 6, NULL, 0);
+    }
     if (func->type == ZEND_USER_FUNCTION && func->op_array.filename) {
         if (outermost) {
             return copy_name(out, cap, "{main}", 6, NULL, 0);

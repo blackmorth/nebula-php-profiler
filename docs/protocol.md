@@ -37,7 +37,7 @@ terminator). A datagram stays under 65 000 bytes.
 | cpu | u64 | CPU nanoseconds used by the request so far |
 | memory | u64 | `memory_get_usage()` at the sample |
 | frame count | u16 | at most 128 |
-| frames | string × count | root first: `{main}`, `Class::method`, `function`, `{closure}`, `include file.php`, `[truncated]` |
+| frames | string × count | root first: `{main}`, `Class::method`, `function`, `{closure}`, `include file.php`, `eval()`, `[truncated]` |
 
 ## 3 · request end
 
@@ -67,7 +67,20 @@ stands alone and the agent adds them up.
 | · max | u64 | slowest single call |
 | · memory | i64 | net bytes allocated |
 
+## 5 · heartbeat
+
+Sent every second by the sampling thread while a request is profiled, even when PHP is blocked in a long call
+and takes no sample. The agent reports a request that has been silent for three seconds as interrupted: its
+process was killed or crashed and the end message will not come.
+
+| Field | Type | |
+|---|---|---|
+| request id | u64 | |
+
 ## Compatibility
 
-A new field or message type means a new protocol version. The agent refuses other versions and counts those
-datagrams as malformed (`/api/status`), so a mismatched probe and agent show up instead of producing wrong data.
+Changing a message means a new protocol version. The agent refuses other versions and counts those datagrams
+as malformed (`/api/status`), so a mismatched probe and agent show up instead of producing wrong data.
+
+New message types are added without changing the version: an agent skips the types it does not know, so a
+newer probe still works with an older agent. Heartbeats (type 5) came in 1.1.0.

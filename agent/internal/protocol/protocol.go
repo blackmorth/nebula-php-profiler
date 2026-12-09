@@ -16,7 +16,14 @@ const (
 	TypeSample       = 2
 	TypeRequestEnd   = 3
 	TypeCallStats    = 4
+	TypeHeartbeat    = 5
 )
+
+// Heartbeat is sent every second while a request is profiled, even when PHP is blocked in a long call and
+// takes no sample: a request that stops sending anything has lost its process.
+type Heartbeat struct {
+	RequestID uint64
+}
 
 // RequestBegin opens a profiled request.
 type RequestBegin struct {
@@ -68,6 +75,10 @@ type CallStats struct {
 
 // ErrNotNebula marks datagrams that do not start with the protocol header.
 var ErrNotNebula = errors.New("not a nebula datagram")
+
+// ErrUnknownType marks a message type added after this agent: message types are added without changing the
+// protocol version, so a newer probe keeps working with an older agent, which skips what it does not know.
+var ErrUnknownType = errors.New("unknown message type")
 
 type reader struct {
 	buf []byte
@@ -153,8 +164,10 @@ func Decode(datagram []byte) (any, error) {
 			})
 		}
 		msg = c
+	case TypeHeartbeat:
+		msg = &Heartbeat{RequestID: r.u64()}
 	default:
-		return nil, fmt.Errorf("unknown message type %d", datagram[3])
+		return nil, fmt.Errorf("%w %d", ErrUnknownType, datagram[3])
 	}
 	if r.err != nil {
 		return nil, r.err

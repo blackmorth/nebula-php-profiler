@@ -77,6 +77,9 @@ func (l *Listener) Serve(sink Sink) error {
 			return err
 		}
 		msg, err := protocol.Decode(buf[:n])
+		if errors.Is(err, protocol.ErrUnknownType) {
+			continue
+		}
 		if err != nil {
 			sink.Malformed()
 			continue

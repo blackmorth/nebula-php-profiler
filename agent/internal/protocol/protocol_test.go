@@ -17,6 +17,7 @@ func TestRoundTrip(t *testing.T) {
 			{Name: "App\\Repository::find", Calls: 500, WallNs: 7_000_000, SelfNs: 1_000_000, MaxNs: 90_000, Memory: -128},
 			{Name: "render", Calls: 1, WallNs: 2_000_000, SelfNs: 2_000_000, MaxNs: 2_000_000, Memory: 4096},
 		}},
+		&Heartbeat{RequestID: 9},
 	}
 	for _, want := range messages {
 		got, err := Decode(Encode(want))
@@ -40,7 +41,7 @@ func TestRejectsForeignAndBrokenDatagrams(t *testing.T) {
 	if _, err := Decode(full[:len(full)-2]); err == nil {
 		t.Error("a truncated datagram must be refused")
 	}
-	if _, err := Decode([]byte{'N', 'B', Version, 99}); err == nil {
-		t.Error("an unknown message type must be refused")
+	if _, err := Decode([]byte{'N', 'B', Version, 99}); !errors.Is(err, ErrUnknownType) {
+		t.Errorf("a message type from a newer probe: got %v, want ErrUnknownType", err)
 	}
 }

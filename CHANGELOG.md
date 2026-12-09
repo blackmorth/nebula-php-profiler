@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0
+
+- Workers and other long-running scripts: `nebula_start($label)` and `nebula_stop()` make one profile per job.
+- Requests are listed as running, done or interrupted: the probe sends a heartbeat every second, so a process
+  that was killed or crashed no longer leaves a request running forever.
+- Fix: a child of `pcntl_fork()` hung at exit when its parent was being profiled.
+- An agent skips message types it does not know instead of counting them as malformed.
+
 ## 1.0.0
 
 First public release, gathering the earlier `nebula` and `flownebula` prototypes into one project.

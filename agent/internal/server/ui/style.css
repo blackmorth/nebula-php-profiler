@@ -84,6 +84,7 @@ aside {
 .requests .wall { font-variant-numeric: tabular-nums; text-align: right; }
 .requests .meta { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
 .requests .running { color: var(--accent); }
+.requests .interrupted { color: var(--muted); font-style: italic; }
 .badge { border-radius: 4px; padding: 0 4px; font-size: 11px; }
 .badge.err { background: #3b1d1d; color: var(--bad); }
 .empty { color: var(--muted); padding: 16px; line-height: 1.7; }

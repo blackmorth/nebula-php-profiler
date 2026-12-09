@@ -3,6 +3,7 @@ package profile
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/blackmorth/nebula-php-profiler/agent/internal/protocol"
 )
@@ -115,6 +116,7 @@ func TestEndpointOf(t *testing.T) {
 	cases := map[[2]string]string{
 		{"GET", "/p?id=3"}:           "GET /p",
 		{"", "/var/www/bin/console"}: "/var/www/bin/console",
+		{"", "job App\\Mail?x#1"}:    "job App\\Mail?x#1",
 		{"POST", "/api/items/"}:      "POST /api/items/",
 		{"GET", "/weird%zz?x"}:       "GET /weird%zz",
 	}
@@ -122,5 +124,41 @@ func TestEndpointOf(t *testing.T) {
 		if got := EndpointOf(in[0], in[1]); got != want {
 			t.Errorf("EndpointOf(%q, %q) = %q, want %q", in[0], in[1], got, want)
 		}
+	}
+}
+
+func TestRequestStates(t *testing.T) {
+	clock := time.Unix(1000, 0)
+	s := NewStore(10)
+	s.now = func() time.Time { return clock }
+	state := func(id uint64) string {
+		r, _ := s.Request(id)
+		return r.State
+	}
+
+	begin(s, 1, "", "worker.php")
+	clock = clock.Add(2 * time.Second)
+	s.Apply(&protocol.Heartbeat{RequestID: 1})
+	clock = clock.Add(2 * time.Second)
+	if got := state(1); got != StateRunning {
+		t.Errorf("request with a recent heartbeat: %s, want running", got)
+	}
+	if r, _ := s.Request(1); r.ElapsedNs != uint64(2*time.Second) {
+		t.Errorf("elapsed until the last message: %d", r.ElapsedNs)
+	}
+	clock = clock.Add(2 * time.Second)
+	if got := state(1); got != StateInterrupted {
+		t.Errorf("request silent for 4s: %s, want interrupted", got)
+	}
+
+	// An FPM worker that died mid-request and whose pid serves the next one.
+	begin(s, 2, "GET", "/a")
+	begin(s, 3, "GET", "/b")
+	if got := state(2); got != StateInterrupted {
+		t.Errorf("request superseded by its process: %s, want interrupted", got)
+	}
+	end(s, 3, 5*ms)
+	if got := state(3); got != StateDone {
+		t.Errorf("finished request: %s, want done", got)
 	}
 }

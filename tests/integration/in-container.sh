@@ -8,6 +8,7 @@ phpize >/dev/null
 ./configure --enable-nebula >/dev/null
 make -j"$(nproc)" >/dev/null 2>make.log || { cat make.log; exit 1; }
 if grep -E 'warning:' make.log; then echo "the probe must build without warnings"; exit 1; fi
+docker-php-ext-install pcntl >/dev/null 2>&1 # for the fork test of cli-check.sh
 
 /agent -socket /tmp/nebula.sock -listen 127.0.0.1:8082 &
 agent=$!
@@ -20,5 +21,6 @@ NEBULA_PROFILE=1 php -d extension=/tmp/probe/modules/nebula.so -d nebula.socket_
 php -d extension=/tmp/probe/modules/nebula.so -d nebula.socket_path=/tmp/nebula.sock /src/tests/integration/workload.php
 sleep 0.3
 php /src/tests/integration/check.php
+sh /src/tests/integration/cli-check.sh
 sh /src/tests/integration/web-check.sh
 sh /src/tests/integration/fpm-check.sh

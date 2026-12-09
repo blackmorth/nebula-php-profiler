@@ -15,6 +15,17 @@ import (
 // frameSeparator joins frames into a map key; it cannot appear in a PHP function name.
 const frameSeparator = "\x00"
 
+// The probe sends a heartbeat every second while it profiles a request; past this silence its process is gone
+// (killed, crashed) and the end message will never come.
+const lostAfter = 3 * time.Second
+
+// Request states, as the API reports them.
+const (
+	StateRunning     = "running"
+	StateDone        = "done"
+	StateInterrupted = "interrupted"
+)
+
 // Stack is one distinct call stack of a request and the time charged to it.
 type Stack struct {
 	Frames  []string
@@ -42,12 +53,29 @@ type Request struct {
 	Samples    uint64 // received
 	Dropped    uint64 // lost between probe and agent, as reported by the probe
 
+	FirstSeen time.Time // first message received, agent clock
+	LastSeen  time.Time // last message received, agent clock
+	// Superseded: the same process began another request, so this one will not end.
+	Superseded bool
+
 	stacks    map[string]*Stack
 	calls     map[string]*protocol.CallStat
 	lastCPUNs uint64
 }
 
 // SampledWallNs is the wall time covered by the received samples.
+// State tells a finished request from one still running and from one whose process died.
+func (r *Request) State(now time.Time) string {
+	switch {
+	case r.Done:
+		return StateDone
+	case r.Superseded || now.Sub(r.LastSeen) > lostAfter:
+		return StateInterrupted
+	default:
+		return StateRunning
+	}
+}
+
 func (r *Request) SampledWallNs() uint64 {
 	var ticks uint64
 	for _, s := range r.stacks {
@@ -64,6 +92,7 @@ type Store struct {
 	order     []uint64
 	malformed uint64
 	started   time.Time
+	now       func() time.Time // replaced in tests
 }
 
 // NewStore keeps at most capacity requests.
@@ -71,19 +100,20 @@ func NewStore(capacity int) *Store {
 	if capacity < 1 {
 		capacity = 1
 	}
-	return &Store{capacity: capacity, requests: make(map[uint64]*Request), started: time.Now()}
+	return &Store{capacity: capacity, requests: make(map[uint64]*Request), started: time.Now(), now: time.Now}
 }
 
-// EndpointOf groups requests by method and path, without the query string.
+// EndpointOf groups requests by method and path, without the query string. Without a method the label is a
+// script path or a name given to nebula_start(), kept whole.
 func EndpointOf(method, uri string) string {
+	if method == "" {
+		return uri
+	}
 	path := uri
 	if u, err := url.Parse(uri); err == nil && u.Path != "" {
 		path = u.Path
 	} else if i := strings.IndexByte(uri, '?'); i >= 0 {
 		path = uri[:i]
-	}
-	if method == "" {
-		return path
 	}
 	return method + " " + path
 }
@@ -99,6 +129,13 @@ func (s *Store) Apply(msg any) {
 		r.Endpoint = EndpointOf(m.Method, m.URI)
 		r.Start = time.Unix(0, int64(m.StartUnixNs))
 		r.IntervalNs = m.IntervalNs
+		for _, other := range s.requests {
+			if other != r && other.PID == m.PID && !other.Done {
+				other.Superseded = true
+			}
+		}
+	case *protocol.Heartbeat:
+		s.request(m.RequestID)
 	case *protocol.Sample:
 		r := s.request(m.RequestID)
 		key := strings.Join(m.Frames, frameSeparator)
@@ -145,10 +182,12 @@ func (s *Store) Malformed() {
 }
 
 func (s *Store) request(id uint64) *Request {
+	now := s.now()
 	if r, ok := s.requests[id]; ok {
+		r.LastSeen = now
 		return r
 	}
-	r := &Request{ID: id, IntervalNs: 1_000_000, Start: time.Now(),
+	r := &Request{ID: id, IntervalNs: 1_000_000, Start: now, FirstSeen: now, LastSeen: now,
 		stacks: make(map[string]*Stack), calls: make(map[string]*protocol.CallStat)}
 	s.requests[id] = r
 	s.order = append(s.order, id)
@@ -216,28 +255,35 @@ func (s *Store) selected(sel Selector) []*Request {
 
 // Summary describes a request in lists.
 type Summary struct {
-	ID            string    `json:"id"`
-	PID           uint32    `json:"pid"`
-	SAPI          string    `json:"sapi"`
-	Method        string    `json:"method"`
-	URI           string    `json:"uri"`
-	Endpoint      string    `json:"endpoint"`
-	Start         time.Time `json:"start"`
-	Done          bool      `json:"done"`
-	Status        uint16    `json:"status"`
-	WallNs        uint64    `json:"wall_ns"`
-	CPUNs         uint64    `json:"cpu_ns"`
-	SampledWallNs uint64    `json:"sampled_wall_ns"`
-	PeakMemory    uint64    `json:"peak_memory"`
-	Samples       uint64    `json:"samples"`
-	Dropped       uint64    `json:"dropped"`
-	Functions     int       `json:"functions_counted"`
+	ID       string    `json:"id"`
+	PID      uint32    `json:"pid"`
+	SAPI     string    `json:"sapi"`
+	Method   string    `json:"method"`
+	URI      string    `json:"uri"`
+	Endpoint string    `json:"endpoint"`
+	Start    time.Time `json:"start"`
+	Done     bool      `json:"done"`
+	State    string    `json:"state"`
+	// ElapsedNs is the measured wall time once done, otherwise the time from start to the last message.
+	ElapsedNs     uint64 `json:"elapsed_ns"`
+	Status        uint16 `json:"status"`
+	WallNs        uint64 `json:"wall_ns"`
+	CPUNs         uint64 `json:"cpu_ns"`
+	SampledWallNs uint64 `json:"sampled_wall_ns"`
+	PeakMemory    uint64 `json:"peak_memory"`
+	Samples       uint64 `json:"samples"`
+	Dropped       uint64 `json:"dropped"`
+	Functions     int    `json:"functions_counted"`
 }
 
-func summarize(r *Request) Summary {
+func summarize(r *Request, now time.Time) Summary {
+	elapsed := r.WallNs
+	if !r.Done {
+		elapsed = uint64(r.LastSeen.Sub(r.FirstSeen))
+	}
 	return Summary{
 		ID: FormatID(r.ID), PID: r.PID, SAPI: r.SAPI, Method: r.Method, URI: r.URI, Endpoint: r.Endpoint,
-		Start: r.Start, Done: r.Done, Status: r.Status, WallNs: r.WallNs, CPUNs: r.CPUNs,
+		Start: r.Start, Done: r.Done, State: r.State(now), ElapsedNs: elapsed, Status: r.Status, WallNs: r.WallNs, CPUNs: r.CPUNs,
 		SampledWallNs: r.SampledWallNs(), PeakMemory: r.PeakMemory, Samples: r.Samples, Dropped: r.Dropped,
 		Functions: len(r.calls),
 	}
@@ -248,10 +294,11 @@ func (s *Store) Requests(endpoint string, limit int) []Summary {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := []Summary{}
+	now := s.now()
 	for i := len(s.order) - 1; i >= 0 && (limit <= 0 || len(out) < limit); i-- {
 		r := s.requests[s.order[i]]
 		if endpoint == "" || r.Endpoint == endpoint {
-			out = append(out, summarize(r))
+			out = append(out, summarize(r, now))
 		}
 	}
 	return out
@@ -265,7 +312,7 @@ func (s *Store) Request(id uint64) (Summary, bool) {
 	if !ok {
 		return Summary{}, false
 	}
-	return summarize(r), true
+	return summarize(r, s.now()), true
 }
 
 // EndpointStats aggregates the finished requests of an endpoint.

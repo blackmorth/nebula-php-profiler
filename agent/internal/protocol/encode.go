@@ -47,6 +47,9 @@ func Encode(msg any) []byte {
 			w.u64(e.MaxNs)
 			w.u64(uint64(e.Memory))
 		}
+	case *Heartbeat:
+		w.buf[3] = TypeHeartbeat
+		w.u64(m.RequestID)
 	default:
 		panic("protocol.Encode: unsupported message")
 	}
