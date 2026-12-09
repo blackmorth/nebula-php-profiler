@@ -29,6 +29,32 @@ static size_t copy_name(char *out, size_t cap, const char *a, size_t a_len, cons
     return len;
 }
 
+/*
+ * Twig compiles each template to a class __TwigTemplate_<hash>, whose getTemplateName() returns the template's
+ * name as a literal. It is read from the opcodes, without running PHP, so that a frame reads
+ * "components/card.html.twig::block_body" instead of a hash.
+ */
+static zend_string *twig_template_name(zend_class_entry *ce)
+{
+    static const char prefix[] = "__TwigTemplate_";
+    if (ZSTR_LEN(ce->name) < sizeof(prefix) - 1 || memcmp(ZSTR_VAL(ce->name), prefix, sizeof(prefix) - 1) != 0) {
+        return NULL;
+    }
+    zend_function *fn = zend_hash_str_find_ptr(&ce->function_table, "gettemplatename", sizeof("gettemplatename") - 1);
+    if (!fn || fn->type != ZEND_USER_FUNCTION) {
+        return NULL;
+    }
+    const zend_op_array *op_array = &fn->op_array;
+    for (uint32_t i = 0; i < op_array->last && i < 8; i++) {
+        const zend_op *op = &op_array->opcodes[i];
+        if (op->opcode == ZEND_RETURN && op->op1_type == IS_CONST) {
+            zval *value = RT_CONSTANT(op, op->op1);
+            return Z_TYPE_P(value) == IS_STRING ? Z_STR_P(value) : NULL;
+        }
+    }
+    return NULL;
+}
+
 size_t nebula_frame_name(zend_execute_data *ex, bool outermost, char *out, size_t cap)
 {
     zend_function *func = ex->func;
@@ -38,7 +64,10 @@ size_t nebula_frame_name(zend_execute_data *ex, bool outermost, char *out, size_
     if (func->common.function_name) {
         zend_string *fn = func->common.function_name;
         if (func->common.scope && func->common.scope->name) {
-            zend_string *cls = func->common.scope->name;
+            zend_string *cls = twig_template_name(func->common.scope);
+            if (!cls) {
+                cls = func->common.scope->name;
+            }
             size_t len = copy_name(out, cap, ZSTR_VAL(cls), ZSTR_LEN(cls), "::", 2);
             return len + copy_name(out + len, cap - len, ZSTR_VAL(fn), ZSTR_LEN(fn), NULL, 0);
         }

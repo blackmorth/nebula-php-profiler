@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -28,6 +29,8 @@ func main() {
 	socketMode := flag.String("socket-mode", "0666", "permissions of the socket (octal); PHP workers must be able to write")
 	listen := flag.String("listen", envOr("NEBULA_LISTEN", "127.0.0.1:8082"), "address of the web interface and API")
 	maxRequests := flag.Int("max-requests", 500, "number of profiled requests kept in memory")
+	appNamespaces := flag.String("app-namespace", envOr("NEBULA_APP_NAMESPACE", "App"),
+		"root namespaces of the application, comma-separated: never folded when the call tree groups libraries")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 
@@ -41,6 +44,7 @@ func main() {
 	}
 
 	store := profile.NewStore(*maxRequests)
+	store.SetAppNamespaces(strings.Split(*appNamespaces, ","))
 	l, err := listener.Listen(*socket, os.FileMode(mode))
 	if err != nil {
 		log.Fatalf("cannot listen on %s: %v", *socket, err)

@@ -85,7 +85,7 @@ func New(store *profile.Store, version string) http.Handler {
 
 // selector reads ?requests=id,id or ?endpoint=...; neither selects every request.
 func selector(w http.ResponseWriter, r *http.Request) (profile.Selector, bool) {
-	sel := profile.Selector{Endpoint: r.URL.Query().Get("endpoint")}
+	sel := profile.Selector{Endpoint: r.URL.Query().Get("endpoint"), GroupLibraries: r.URL.Query().Get("group") == "1"}
 	if ids := r.URL.Query().Get("requests"); ids != "" {
 		for _, part := range strings.Split(ids, ",") {
 			id, err := profile.ParseID(strings.TrimSpace(part))

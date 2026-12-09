@@ -36,6 +36,15 @@ roots=$(api /api/profile | php -r '$t = json_decode(stream_get_contents(STDIN), 
 expect "code of php -r is {main}, code of eval() is eval()" "$roots" "{main} > eval()"
 
 reset
+NEBULA_PROFILE=1 $php_nebula -r '
+class __TwigTemplate_0f3a9c { public function getTemplateName(): string { return "shop/list.html.twig"; }
+    public function doDisplay(): void { for ($i = 0; $i < 3000000; $i++) {} } }
+(new __TwigTemplate_0f3a9c())->doDisplay();'
+sleep 0.3
+twig=$(api /api/functions | php -r 'echo json_encode(in_array("shop/list.html.twig::doDisplay", array_column(json_decode(stream_get_contents(STDIN), true), "name")));')
+expect "a compiled Twig template is named after its template" "$twig" true
+
+reset
 started=$($php_nebula -r 'var_dump(nebula_start("job NotWanted"));')
 expect "without a trigger, nebula_start() does not profile" "$started" "bool(false)"
 

@@ -49,8 +49,10 @@
       <div class="toolbar">
         <input id="flame-search" type="search" placeholder="Highlight functions…" aria-label="Highlight functions">
         <button id="flame-unzoom" type="button">Reset zoom</button>
+        <label class="check" title="Show only the way into and out of each library, not the calls it chains internally"><input class="group-libraries" type="checkbox"> Group libraries</label>
         <span class="hint">Click a frame to zoom in.</span>
       </div>
+      <div id="flame-legend" class="legend"></div>
       <div class="flame-wrap"><canvas id="flame"></canvas></div>
     </div>
 
@@ -58,6 +60,7 @@
       <div class="toolbar">
         <input id="tree-search" type="search" placeholder="Filter functions…" aria-label="Filter functions">
         <button id="tree-expand" type="button">Expand hot path</button>
+        <label class="check" title="Show only the way into and out of each library, not the calls it chains internally"><input class="group-libraries" type="checkbox"> Group libraries</label>
       </div>
       <div class="table-wrap"><table class="tree">
         <thead><tr><th>Function</th><th class="num">Inclusive</th><th class="num">%</th><th class="num">Self</th><th class="num">CPU</th><th class="num">Samples</th></tr></thead>

@@ -93,6 +93,20 @@ type Store struct {
 	malformed uint64
 	started   time.Time
 	now       func() time.Time // replaced in tests
+	// appNamespaces are the first namespace segments of the application's own code, never folded.
+	appNamespaces map[string]bool
+}
+
+// SetAppNamespaces names the application's root namespaces ("App" by default).
+func (s *Store) SetAppNamespaces(names []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.appNamespaces = map[string]bool{}
+	for _, n := range names {
+		if n = strings.Trim(strings.TrimSpace(n), "\\"); n != "" {
+			s.appNamespaces[n] = true
+		}
+	}
 }
 
 // NewStore keeps at most capacity requests.
@@ -100,7 +114,8 @@ func NewStore(capacity int) *Store {
 	if capacity < 1 {
 		capacity = 1
 	}
-	return &Store{capacity: capacity, requests: make(map[uint64]*Request), started: time.Now(), now: time.Now}
+	return &Store{capacity: capacity, requests: make(map[uint64]*Request), started: time.Now(), now: time.Now,
+		appNamespaces: map[string]bool{"App": true}}
 }
 
 // EndpointOf groups requests by method and path, without the query string. Without a method the label is a
@@ -214,13 +229,19 @@ type Status struct {
 	Malformed uint64  `json:"malformed"`
 	Capacity  int     `json:"capacity"`
 	UptimeSec float64 `json:"uptime_seconds"`
+	// AppNamespaces lets the interface tell the application's code from its libraries.
+	AppNamespaces []string `json:"app_namespaces"`
 }
 
 func (s *Store) Status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := Status{Requests: len(s.requests), Malformed: s.malformed, Capacity: s.capacity,
-		UptimeSec: time.Since(s.started).Seconds()}
+		UptimeSec: time.Since(s.started).Seconds(), AppNamespaces: []string{}}
+	for n := range s.appNamespaces {
+		st.AppNamespaces = append(st.AppNamespaces, n)
+	}
+	sort.Strings(st.AppNamespaces)
 	for _, r := range s.requests {
 		st.Samples += r.Samples
 		st.Dropped += r.Dropped
@@ -232,6 +253,8 @@ func (s *Store) Status() Status {
 type Selector struct {
 	IDs      []uint64
 	Endpoint string
+	// GroupLibraries folds the frames a library chains internally, in the call tree; see groupLibraries.
+	GroupLibraries bool
 }
 
 func (s *Store) selected(sel Selector) []*Request {
