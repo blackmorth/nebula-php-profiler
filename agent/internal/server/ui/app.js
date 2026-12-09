@@ -15,6 +15,7 @@ const state = {
   zoom: null,              // flame graph node zoomed in
   expanded: new Set(),     // call tree paths
   sorts: {},
+  metric: 'wall',          // flame graph and call graph width: wall or memory
   // Fold the frames a library chains internally (call tree and flame graph); kept across visits.
   group: localStorage.getItem('nebula.group') !== '0',
 };
@@ -156,6 +157,7 @@ function selectScope(scope) {
 async function loadView() {
   const q = scopeQuery();
   const suffix = q ? '?' + q : '';
+  loadAdvice(suffix).catch(showError);
   if (state.view === 'flame' || state.view === 'tree' || state.view === 'graph') {
     state.profile = await api('api/profile?' + [q, state.group ? 'group=1' : ''].filter(Boolean).join('&'));
     if (state.view === 'flame') drawFlame();
@@ -170,10 +172,257 @@ async function loadView() {
     renderEndpoints(await api('api/endpoints'));
   } else if (state.view === 'compare') {
     await renderCompare();
+  } else if (state.view === 'timeline') {
+    await loadTimeline();
   }
 }
 
-const VIEWS = ['flame', 'graph', 'tree', 'io', 'functions', 'endpoints', 'compare'];
+const VIEWS = ['flame', 'graph', 'tree', 'io', 'timeline', 'functions', 'endpoints', 'compare'];
+
+// ── recommendations ─────────────────────────────────────────────────────
+
+let adviceKey = '';
+// Open until the user folds it; kept across visits.
+let adviceOpen = localStorage.getItem('nebula.advice') !== '0';
+async function loadAdvice(suffix) {
+  const box = $('#advice');
+  if (state.view === 'endpoints' || state.view === 'compare') { box.hidden = true; return; }
+  const key = suffix + '|' + state.signature;
+  if (key === adviceKey) { box.hidden = !box.childElementCount; return; }
+  adviceKey = key;
+  const list = await api('api/recommendations' + suffix);
+  if (!list.length) { box.hidden = true; box.replaceChildren(); return; }
+  const high = list.filter((r) => r.severity === 'high').length;
+  const details = el('details', {},
+    el('summary', {}, `${list.length} problem${list.length > 1 ? 's' : ''} found`, high ? ` · ${high} serious` : '',
+      ' — ', list[0].title),
+    el('ol', {}, ...list.map((r) => el('li', {},
+      el('span', { class: 'sev ' + r.severity }, r.severity),
+      el('span', { class: 'title' }, r.title, r.impact_ns ? ` (≈ ${fmtNs(r.impact_ns)} per request)` : ''),
+      el('span', { class: 'detail' + (r.id.startsWith('loop') || r.id === 'slow-query' ? ' code' : '') }, r.detail),
+      el('span', { class: 'fix' }, r.fix)))));
+  details.open = adviceOpen;
+  details.addEventListener('toggle', () => { adviceOpen = details.open; localStorage.setItem('nebula.advice', adviceOpen ? '1' : '0'); });
+  box.replaceChildren(details);
+  box.hidden = false;
+}
+
+// ── timeline ────────────────────────────────────────────────────────────
+
+const timeline = { data: null, id: null, start: 0, end: 1, boxes: [], drag: null };
+const TL_ROW = 16;
+const LANE = 14;
+const KIND_COLORS = { sql: '#93b4ff', http: '#c4a5ff', file: '#e5d27a', cache: '#6ee7c8', queue: '#fdba74', exec: '#fda4af', sleep: '#a8b3c2' };
+
+async function loadTimeline() {
+  const hint = $('#timeline-hint');
+  if (state.scope.kind !== 'request') {
+    hint.hidden = false; timeline.data = null; drawTimeline(); return;
+  }
+  hint.hidden = true;
+  const id = state.scope.id;
+  const data = await api(`api/timeline/${encodeURIComponent(id)}` + (state.group ? '?group=1' : ''));
+  if (timeline.id !== id) { timeline.start = 0; timeline.end = Math.max(data.wall_ns, 1); }
+  timeline.id = id;
+  timeline.data = data;
+  drawTimeline();
+}
+
+// Consecutive samples with the same frame at the same depth become one box, as in a flame chart.
+function timelineSpans(data) {
+  const spans = [];
+  const open = [];
+  // Ticks drift: a sample may start a little after the previous one ended and still continue the same frames.
+  const gap = Math.max(data.interval_ns, 1) * 1.5;
+  for (const s of data.samples) {
+    const frames = data.stacks[s.stack];
+    // A sample is taken at the end of the time it stands for.
+    const end = s.offset_ns;
+    const start = Math.max(s.offset_ns - s.duration_ns, 0);
+    let d = 0;
+    while (d < frames.length && d < open.length && open[d].name === frames[d] && start - open[d].end <= gap) {
+      open[d].end = end; d++;
+    }
+    for (let k = d; k < open.length; k++) spans.push(open[k]);
+    open.length = d;
+    for (let k = d; k < frames.length; k++) open.push({ name: frames[k], depth: k, start, end });
+  }
+  spans.push(...open);
+  return spans;
+}
+
+function drawTimeline() {
+  const canvas = $('#timeline');
+  const ctx = canvas.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+  const width = canvas.parentElement.clientWidth;
+  const data = timeline.data;
+  timeline.boxes = [];
+  if (!data || !data.samples.length) {
+    canvas.width = width * dpr; canvas.height = 30 * dpr; canvas.style.height = '30px';
+    ctx.scale(dpr, dpr);
+    if (data) { ctx.fillStyle = '#8b95a5'; ctx.font = '13px system-ui'; ctx.fillText('No samples in this request.', 4, 20); }
+    return;
+  }
+  if (!data.spans) data.spans = timelineSpans(data);
+  const depth = Math.max(...data.spans.map((sp) => sp.depth)) + 1;
+  const kinds = [...new Set(data.events.map((e) => e.kind))];
+  const AXIS = 20;
+  const flameTop = AXIS;
+  const lanesTop = flameTop + depth * TL_ROW + 10;
+  const height = lanesTop + kinds.length * (LANE + 4) + 6;
+  canvas.width = width * dpr; canvas.height = height * dpr; canvas.style.height = height + 'px';
+  ctx.scale(dpr, dpr);
+  ctx.font = '11px ' + getComputedStyle(document.body).getPropertyValue('--mono');
+  ctx.textBaseline = 'middle';
+  const { start, end } = timeline;
+  const scale = width / (end - start);
+  const x = (ns) => (ns - start) * scale;
+
+  // Axis: about 8 ticks on round values.
+  const step = niceStep((end - start) / 8);
+  ctx.fillStyle = '#8b95a5';
+  ctx.strokeStyle = '#2c323c';
+  for (let t = Math.ceil(start / step) * step; t <= end; t += step) {
+    const px = Math.round(x(t)) + 0.5;
+    ctx.beginPath(); ctx.moveTo(px, AXIS - 4); ctx.lineTo(px, height); ctx.stroke();
+    ctx.fillText(fmtNs(t), px + 3, 8);
+  }
+  const libraries = new Set();
+  for (const sp of data.spans) {
+    if (sp.end < start || sp.start > end) continue;
+    const x0 = Math.max(x(sp.start), 0);
+    const w = Math.min(x(sp.end), width) - x0;
+    if (w < 0.4) continue;
+    const y = flameTop + sp.depth * TL_ROW;
+    ctx.fillStyle = frameColor(sp.name);
+    ctx.fillRect(x0, y, Math.max(w - 0.5, 0.5), TL_ROW - 1);
+    libraries.add(libraryOf(sp.name));
+    if (w > 36) {
+      ctx.save(); ctx.beginPath(); ctx.rect(x0, y, w - 3, TL_ROW); ctx.clip();
+      ctx.fillStyle = '#111';
+      ctx.fillText(shortName(sp.name), x0 + 3, y + TL_ROW / 2);
+      ctx.restore();
+    }
+    timeline.boxes.push({ x: x0, y, w, h: TL_ROW, span: sp });
+  }
+  kinds.forEach((k, i) => {
+    const y = lanesTop + i * (LANE + 4);
+    ctx.fillStyle = '#1b2028';
+    ctx.fillRect(0, y, width, LANE);
+    for (const e of data.events) {
+      if (e.kind !== k) continue;
+      const e0 = e.offset_ns, e1 = e.offset_ns + e.duration_ns;
+      if (e1 < start || e0 > end) continue;
+      const x0 = Math.max(x(e0), 0);
+      const w = Math.max(Math.min(x(e1), width) - x0, 1.5);
+      ctx.fillStyle = e.status === 1 || (e.status >= 400) ? '#f87171' : KIND_COLORS[k] || '#ccc';
+      ctx.fillRect(x0, y + 1, w, LANE - 2);
+      timeline.boxes.push({ x: x0, y, w, h: LANE, event: e });
+    }
+    ctx.fillStyle = '#e6e9ef';
+    ctx.fillText(KIND_LABELS[k] || k, 3, y + LANE / 2);
+  });
+}
+
+function niceStep(raw) {
+  const p = Math.pow(10, Math.floor(Math.log10(Math.max(raw, 1))));
+  for (const m of [1, 2, 5, 10]) if (m * p >= raw) return m * p;
+  return 10 * p;
+}
+
+function timelineHit(ev) {
+  const rect = $('#timeline').getBoundingClientRect();
+  const px = ev.clientX - rect.left, py = ev.clientY - rect.top;
+  for (let i = timeline.boxes.length - 1; i >= 0; i--) {
+    const b = timeline.boxes[i];
+    if (px >= b.x && px <= b.x + b.w && py >= b.y && py < b.y + b.h) return b;
+  }
+  return null;
+}
+
+function showTimelineTooltip(ev) {
+  const tt = $('#tooltip');
+  const b = timeline.drag ? null : timelineHit(ev);
+  if (!b) { tt.hidden = true; return; }
+  if (b.span) {
+    tt.replaceChildren(el('div', { class: 'fn' }, b.span.name), el('dl', {},
+      el('dt', {}, 'From'), el('dd', {}, fmtNs(b.span.start)),
+      el('dt', {}, 'Duration'), el('dd', {}, fmtNs(b.span.end - b.span.start))));
+  } else {
+    const e = b.event;
+    tt.replaceChildren(el('div', { class: 'fn' }, e.label || e.fingerprint), el('dl', {},
+      el('dt', {}, 'Kind'), el('dd', {}, KIND_LABELS[e.kind] || e.kind),
+      el('dt', {}, 'From'), el('dd', {}, fmtNs(e.offset_ns)),
+      el('dt', {}, 'Duration'), el('dd', {}, fmtNs(e.duration_ns)),
+      ...(e.status ? [el('dt', {}, 'Status'), el('dd', {}, e.status === 1 ? 'failed' : String(e.status))] : []),
+      ...(e.origin ? [el('dt', {}, 'From code'), el('dd', {}, e.origin)] : [])));
+  }
+  tt.hidden = false;
+  tt.style.left = Math.min(ev.clientX + 14, window.innerWidth - tt.offsetWidth - 8) + 'px';
+  tt.style.top = Math.min(ev.clientY + 14, window.innerHeight - tt.offsetHeight - 8) + 'px';
+}
+
+function bindTimeline() {
+  const canvas = $('#timeline');
+  const total = () => (timeline.data ? Math.max(timeline.data.wall_ns, 1) : 1);
+  const clamp = () => {
+    const span = Math.min(Math.max(timeline.end - timeline.start, 10_000), total());
+    timeline.start = Math.min(Math.max(timeline.start, 0), total() - span);
+    timeline.end = timeline.start + span;
+  };
+  canvas.addEventListener('wheel', (ev) => {
+    if (!timeline.data) return;
+    ev.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const at = timeline.start + (ev.clientX - rect.left) / rect.width * (timeline.end - timeline.start);
+    const factor = ev.deltaY < 0 ? 0.8 : 1.25;
+    timeline.start = at - (at - timeline.start) * factor;
+    timeline.end = at + (timeline.end - at) * factor;
+    clamp(); drawTimeline();
+  }, { passive: false });
+  canvas.addEventListener('mousedown', (ev) => {
+    timeline.drag = { x: ev.clientX, start: timeline.start, end: timeline.end };
+    canvas.classList.add('dragging');
+  });
+  window.addEventListener('mouseup', () => { timeline.drag = null; canvas.classList.remove('dragging'); });
+  window.addEventListener('mousemove', (ev) => {
+    if (!timeline.drag) return;
+    const d = timeline.drag;
+    const shift = (d.x - ev.clientX) / canvas.getBoundingClientRect().width * (d.end - d.start);
+    timeline.start = d.start + shift; timeline.end = d.end + shift;
+    clamp(); drawTimeline();
+  });
+  canvas.addEventListener('mousemove', showTimelineTooltip);
+  canvas.addEventListener('mouseleave', () => { $('#tooltip').hidden = true; });
+  canvas.addEventListener('dblclick', (ev) => {
+    const b = timelineHit(ev);
+    if (b && b.span) { timeline.start = b.span.start; timeline.end = b.span.end; clamp(); drawTimeline(); }
+  });
+  $('#timeline-reset').addEventListener('click', () => { timeline.start = 0; timeline.end = total(); drawTimeline(); });
+  window.addEventListener('resize', () => { if (state.view === 'timeline') drawTimeline(); });
+}
+
+// ── bookmarklet ─────────────────────────────────────────────────────────
+
+// Toggles the nebula_profile cookie on the current site, then reloads: the extension profiles every request that
+// carries the cookie (nebula.trigger_key, when set, must be its value).
+function bookmarkletCode(key) {
+  const value = JSON.stringify(key || '1');
+  return 'javascript:(()=>{const v=' + value + ',on=document.cookie.split("; ").some(c=>c.startsWith("nebula_profile="));' +
+    'document.cookie="nebula_profile="+(on?";max-age=0":encodeURIComponent(v)+";max-age=86400")+";path=/;SameSite=Lax";' +
+    'alert("Nebula profiling "+(on?"off":"on")+" for "+location.host);location.reload()})()';
+}
+
+function bindBookmarklet() {
+  const link = $('#bookmarklet');
+  const input = $('#bookmarklet-key');
+  input.value = localStorage.getItem('nebula.trigger_key') || '';
+  const update = () => { link.href = bookmarkletCode(input.value.trim()); localStorage.setItem('nebula.trigger_key', input.value.trim()); };
+  input.addEventListener('input', update);
+  link.addEventListener('click', (ev) => { ev.preventDefault(); alert('Drag this button to your bookmarks bar, then click it on a page of your site.'); });
+  update();
+}
 
 // The hash is a link to what is on screen: #view, then &request=ID when one request is selected,
 // and &hot on an opened link to unfold the call tree along its most expensive path.
@@ -283,13 +532,14 @@ function drawFlame() {
   const ctx = canvas.getContext('2d');
   const dpr = window.devicePixelRatio || 1;
   flameBoxes = [];
-  if (!root || !root.wall_ns) {
+  const size = state.metric === 'memory' ? (n) => n.mem_bytes || 0 : (n) => n.wall_ns;
+  if (!root || !size(root)) {
     canvas.width = width * dpr; canvas.height = 40 * dpr;
     canvas.style.height = '40px';
     ctx.scale(dpr, dpr);
     ctx.fillStyle = '#8b95a5';
     ctx.font = '13px system-ui';
-    ctx.fillText('No samples for this selection yet.', 4, 24);
+    ctx.fillText(root && state.metric === 'memory' ? 'No memory allocated in the samples of this selection.' : 'No samples for this selection yet.', 4, 24);
     return;
   }
   const zoom = state.zoom && pathTo(root, state.zoom) ? state.zoom : root;
@@ -326,15 +576,15 @@ function drawFlame() {
   const libraries = new Set();
 
   ancestors.forEach((node, depth) => box(node, 0, width, depth, true));
-  const scale = width / zoom.wall_ns;
+  const scale = width / Math.max(size(zoom), 1);
   const walk = (node, x, depth) => {
-    const w = node.wall_ns * scale;
+    const w = size(node) * scale;
     if (w < 0.3) return;
     box(node, x, w, depth, false);
     let cx = x;
     for (const c of node.children || []) {
       walk(c, cx, depth + 1);
-      cx += c.wall_ns * scale;
+      cx += size(c) * scale;
     }
   };
   walk(zoom, 0, ancestors.length);
@@ -384,6 +634,7 @@ function showTooltip(ev, node) {
     el('dt', {}, 'Inclusive'), el('dd', {}, `${fmtNs(node.wall_ns)} (${fmtPct(node.wall_ns, total)})`),
     el('dt', {}, 'Self'), el('dd', {}, fmtNs(node.self_ns)),
     el('dt', {}, 'CPU'), el('dd', {}, fmtNs(node.cpu_ns)),
+    el('dt', {}, 'Allocated'), el('dd', {}, `${fmtBytes(node.mem_bytes || 0)} (self ${fmtBytes(node.self_mem_bytes || 0)})`),
     el('dt', {}, 'Samples'), el('dd', {}, node.samples),
   );
   tt.replaceChildren(el('div', { class: 'fn' }, node.name), dl);
@@ -450,6 +701,7 @@ function renderTree() {
       el('td', { class: 'num' }, fmtPct(node.wall_ns, total)),
       el('td', { class: 'num' }, fmtNs(node.self_ns)),
       el('td', { class: 'num' }, fmtNs(node.cpu_ns)),
+      el('td', { class: 'num' }, node.mem_bytes ? fmtBytes(node.mem_bytes) : ''),
       el('td', { class: 'num' }, node.samples),
     ));
     if (open) for (const c of node.children || []) walk(c, depth + 1, p);
@@ -501,6 +753,7 @@ function renderFunctions(rows) {
     el('td', { class: 'num' }, f.calls ? fmtNs(f.counted_wall_ns) : ''),
     el('td', { class: 'num' }, f.calls ? fmtNs(f.avg_ns) : ''),
     el('td', { class: 'num' }, f.calls ? fmtNs(f.max_call_ns) : ''),
+    el('td', { class: 'num' }, f.inclusive_mem_bytes ? fmtBytes(f.inclusive_mem_bytes) : ''),
     el('td', { class: 'num' }, f.calls ? fmtBytes(f.memory) : ''),
   )));
 }
@@ -831,7 +1084,8 @@ function bindGraph() {
 
 // ── I/O: queries, HTTP calls, files ─────────────────────────────────────
 
-const KIND_LABELS = { sql: 'SQL', http: 'HTTP', file: 'File' };
+const KIND_LABELS = { sql: 'SQL', http: 'HTTP', file: 'File', cache: 'Cache', queue: 'Queue', exec: 'Command', sleep: 'Sleep' };
+const KIND_UNITS = { sql: 'queries', http: 'calls', file: 'accesses', cache: 'calls', queue: 'messages', exec: 'commands', sleep: 'sleeps' };
 let lastIO = null;
 let ioFocus = '';  // fingerprint whose runs the timeline highlights
 
@@ -843,12 +1097,13 @@ function renderIO(report) {
     (!term || e.fingerprint.toLowerCase().includes(term) || (e.label || e.example || '').toLowerCase().includes(term));
 
   $('#io-totals').replaceChildren(
-    ...['sql', 'http', 'file'].map((k) => {
+    ...['sql', 'http', 'file', 'cache', 'queue', 'exec', 'sleep']
+      .filter((k) => ['sql', 'http', 'file'].includes(k) || report.totals.some((x) => x.kind === k)).map((k) => {
       const t = report.totals.find((x) => x.kind === k) || { count: 0, total_ns: 0 };
       const loops = report.groups.filter((g) => g.kind === k && g.repeated).length;
       return el('div', { class: 'io-total' + (t.count ? '' : ' none') },
         el('span', { class: 'io-kind ' + k }, KIND_LABELS[k]),
-        el('strong', {}, t.count.toLocaleString()), ` ${k === 'sql' ? 'queries' : k === 'http' ? 'calls' : 'accesses'} · ${fmtNs(t.total_ns)}`,
+        el('strong', {}, t.count.toLocaleString()), ` ${KIND_UNITS[k]} · ${fmtNs(t.total_ns)}`,
         loops ? el('span', { class: 'loop' }, `${loops} loop${loops > 1 ? 's' : ''}`) : null);
     }),
     ...(report.dropped ? [el('div', { class: 'io-total warn' }, `${report.dropped.toLocaleString()} more not recorded (limit per request)`)] : []),
@@ -942,6 +1197,9 @@ function init() {
   $('#tree-expand').addEventListener('click', expandHotPath);
   $('#fn-search').addEventListener('input', () => renderFunctions(lastFunctions));
   bindGraph();
+  bindTimeline();
+  bindBookmarklet();
+  $('#flame-metric').addEventListener('change', (e) => { state.metric = e.target.value; state.zoom = null; drawFlame(); });
   $('#io-search').addEventListener('input', () => lastIO && renderIO(lastIO));
   $('#io-kind').addEventListener('change', () => lastIO && renderIO(lastIO));
   bindSort('io-table', () => lastIO && renderIO(lastIO));

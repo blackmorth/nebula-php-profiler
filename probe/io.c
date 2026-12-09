@@ -3,9 +3,10 @@
 #include "stack.h"
 #include "protocol.h"
 
+#include <ctype.h>
 #include <string.h>
 
-enum io_kind { IO_SQL = 1, IO_HTTP = 2, IO_FILE = 3 };
+enum io_kind { IO_SQL = 1, IO_HTTP = 2, IO_FILE = 3, IO_CACHE = 4, IO_QUEUE = 5, IO_EXEC = 6, IO_SLEEP = 7 };
 
 /* Where the text of an event comes from. */
 enum label_source {
@@ -14,6 +15,8 @@ enum label_source {
     LABEL_ARG_FROM_END,   /* argument number (count - 1 - arg), for an optional leading connection argument */
     LABEL_QUERY_STRING,   /* the statement's queryString property */
     LABEL_CURL_HANDLE,    /* curl_getinfo() of the handle in the first argument, once the call is over */
+    LABEL_COMMAND,        /* the method in capitals, then argument `arg` when it is a string: "GET user:42" */
+    LABEL_CALL,           /* the function and its first argument: "usleep(15000)" */
 };
 
 /* What observing the function means. */
@@ -52,6 +55,128 @@ static const watch watches[] = {
     {NULL,           "curl_multi_remove_handle", "curl_multi_remove_handle",    IO_HTTP, ROLE_TRANSFER_END, LABEL_CURL_HANDLE, 1},
     {NULL,           "file_get_contents",        "file_get_contents",           IO_FILE, ROLE_CALL, LABEL_ARG, 0},
     {NULL,           "file_put_contents",        "file_put_contents",           IO_FILE, ROLE_CALL, LABEL_ARG, 0},
+    /* phpredis and the memcached extension; Predis and other clients in PHP show as their socket calls. */
+    {"redis",        "get", "Redis::get", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "set", "Redis::set", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "setex", "Redis::setex", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "psetex", "Redis::psetex", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "setnx", "Redis::setnx", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "getset", "Redis::getset", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "del", "Redis::del", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "unlink", "Redis::unlink", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "exists", "Redis::exists", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "expire", "Redis::expire", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "pexpire", "Redis::pexpire", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "expireat", "Redis::expireat", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "ttl", "Redis::ttl", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "pttl", "Redis::pttl", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "persist", "Redis::persist", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "incr", "Redis::incr", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "incrby", "Redis::incrby", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "incrbyfloat", "Redis::incrbyfloat", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "decr", "Redis::decr", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "decrby", "Redis::decrby", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "append", "Redis::append", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "strlen", "Redis::strlen", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "mget", "Redis::mget", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "mset", "Redis::mset", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "msetnx", "Redis::msetnx", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "hget", "Redis::hget", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "hset", "Redis::hset", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "hsetnx", "Redis::hsetnx", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "hmget", "Redis::hmget", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "hmset", "Redis::hmset", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "hgetall", "Redis::hgetall", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "hdel", "Redis::hdel", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "hexists", "Redis::hexists", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "hincrby", "Redis::hincrby", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "hkeys", "Redis::hkeys", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "hvals", "Redis::hvals", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "hlen", "Redis::hlen", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "lpush", "Redis::lpush", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "rpush", "Redis::rpush", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "lpop", "Redis::lpop", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "rpop", "Redis::rpop", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "blpop", "Redis::blpop", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "brpop", "Redis::brpop", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "llen", "Redis::llen", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "lrange", "Redis::lrange", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "lindex", "Redis::lindex", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "lrem", "Redis::lrem", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "ltrim", "Redis::ltrim", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "sadd", "Redis::sadd", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "srem", "Redis::srem", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "smembers", "Redis::smembers", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "sismember", "Redis::sismember", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "scard", "Redis::scard", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "spop", "Redis::spop", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "srandmember", "Redis::srandmember", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "sunion", "Redis::sunion", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "sinter", "Redis::sinter", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "sdiff", "Redis::sdiff", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "zadd", "Redis::zadd", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "zrem", "Redis::zrem", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "zrange", "Redis::zrange", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "zrevrange", "Redis::zrevrange", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "zrangebyscore", "Redis::zrangebyscore", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "zrevrangebyscore", "Redis::zrevrangebyscore", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "zscore", "Redis::zscore", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "zincrby", "Redis::zincrby", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "zcard", "Redis::zcard", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "zcount", "Redis::zcount", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "zrank", "Redis::zrank", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "xadd", "Redis::xadd", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "xread", "Redis::xread", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "xreadgroup", "Redis::xreadgroup", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "xack", "Redis::xack", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "eval", "Redis::eval", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "evalsha", "Redis::evalsha", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "publish", "Redis::publish", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "keys", "Redis::keys", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "scan", "Redis::scan", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "hscan", "Redis::hscan", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "sscan", "Redis::sscan", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "zscan", "Redis::zscan", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "exec", "Redis::exec", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "flushdb", "Redis::flushdb", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "flushall", "Redis::flushall", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "info", "Redis::info", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"redis",        "ping", "Redis::ping", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"memcached",    "get", "Memcached::get", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"memcached",    "getmulti", "Memcached::getmulti", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"memcached",    "getbykey", "Memcached::getbykey", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"memcached",    "set", "Memcached::set", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"memcached",    "setmulti", "Memcached::setmulti", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"memcached",    "setbykey", "Memcached::setbykey", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"memcached",    "add", "Memcached::add", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"memcached",    "replace", "Memcached::replace", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"memcached",    "delete", "Memcached::delete", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"memcached",    "deletemulti", "Memcached::deletemulti", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"memcached",    "increment", "Memcached::increment", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"memcached",    "decrement", "Memcached::decrement", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"memcached",    "touch", "Memcached::touch", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"memcached",    "append", "Memcached::append", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"memcached",    "prepend", "Memcached::prepend", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"memcached",    "cas", "Memcached::cas", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"memcached",    "getdelayed", "Memcached::getdelayed", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"memcached",    "fetch", "Memcached::fetch", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"memcached",    "fetchall", "Memcached::fetchall", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"memcached",    "flush", "Memcached::flush", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
+    {"amqpexchange", "publish", "AMQPExchange::publish", IO_QUEUE, ROLE_CALL, LABEL_COMMAND, 1},
+    {"amqpqueue",    "get", "AMQPQueue::get", IO_QUEUE, ROLE_CALL, LABEL_COMMAND, 9},
+    {"amqpqueue",    "consume", "AMQPQueue::consume", IO_QUEUE, ROLE_CALL, LABEL_COMMAND, 9},
+    {"amqpqueue",    "ack", "AMQPQueue::ack", IO_QUEUE, ROLE_CALL, LABEL_COMMAND, 9},
+    {"amqpqueue",    "nack", "AMQPQueue::nack", IO_QUEUE, ROLE_CALL, LABEL_COMMAND, 9},
+    {NULL,           "proc_open", "proc_open", IO_EXEC, ROLE_CALL, LABEL_ARG, 0},
+    {NULL,           "shell_exec", "shell_exec", IO_EXEC, ROLE_CALL, LABEL_ARG, 0},
+    {NULL,           "exec", "exec", IO_EXEC, ROLE_CALL, LABEL_ARG, 0},
+    {NULL,           "system", "system", IO_EXEC, ROLE_CALL, LABEL_ARG, 0},
+    {NULL,           "passthru", "passthru", IO_EXEC, ROLE_CALL, LABEL_ARG, 0},
+    {NULL,           "popen", "popen", IO_EXEC, ROLE_CALL, LABEL_ARG, 0},
+    {NULL,           "sleep", "sleep", IO_SLEEP, ROLE_CALL, LABEL_CALL, 0},
+    {NULL,           "usleep", "usleep", IO_SLEEP, ROLE_CALL, LABEL_CALL, 0},
+    {NULL,           "time_nanosleep", "time_nanosleep", IO_SLEEP, ROLE_CALL, LABEL_CALL, 0},
+    {NULL,           "time_sleep_until", "time_sleep_until", IO_SLEEP, ROLE_CALL, LABEL_CALL, 0},
 };
 #define WATCH_COUNT (sizeof(watches) / sizeof(watches[0]))
 
@@ -255,6 +380,31 @@ static zend_string *label_at_begin(zend_execute_data *ex, const watch *w)
         size_t len = Z_STRLEN_P(query) > MAX_LABEL ? MAX_LABEL : Z_STRLEN_P(query);
         return zend_string_init(Z_STRVAL_P(query), len, 0);
     }
+    case LABEL_COMMAND: {
+        char command[64];
+        size_t len = 0;
+        for (const char *c = w->name; *c && len < sizeof(command) - 1; c++) {
+            command[len++] = (char)toupper((unsigned char)*c);
+        }
+        zend_string *key = string_arg(ex, w->arg);
+        zend_string *label = zend_string_alloc(len + (key ? 1 + ZSTR_LEN(key) : 0), 0);
+        memcpy(ZSTR_VAL(label), command, len);
+        if (key) {
+            ZSTR_VAL(label)[len] = ' ';
+            memcpy(ZSTR_VAL(label) + len + 1, ZSTR_VAL(key), ZSTR_LEN(key));
+            zend_string_release(key);
+        }
+        ZSTR_VAL(label)[ZSTR_LEN(label)] = '\0';
+        return label;
+    }
+    case LABEL_CALL: {
+        zval *arg = ZEND_CALL_NUM_ARGS(ex) > 0 ? ZEND_CALL_ARG(ex, 1) : NULL;
+        if (arg && (Z_TYPE_P(arg) == IS_LONG || Z_TYPE_P(arg) == IS_DOUBLE)) {
+            return Z_TYPE_P(arg) == IS_LONG ? zend_strpprintf(0, "%s(" ZEND_LONG_FMT ")", w->name, Z_LVAL_P(arg))
+                                            : zend_strpprintf(0, "%s(%.3F)", w->name, Z_DVAL_P(arg));
+        }
+        return zend_string_init(w->name, strlen(w->name), 0);
+    }
     default:
         return NULL;
     }
@@ -416,11 +566,17 @@ static void call_end(zend_execute_data *ex, zval *return_value)
     if (p->w->label == LABEL_CURL_HANDLE) {
         label = curl_url(&p->handle, &status);
     } else {
-        bool failed = EG(exception) || (return_value && Z_TYPE_P(return_value) == IS_FALSE);
+        /* A cache miss returns false too: for caches, only an exception is a failure. */
+        bool returned_false = return_value && Z_TYPE_P(return_value) == IS_FALSE && kind != IO_CACHE && kind != IO_QUEUE;
+        bool failed = EG(exception) || returned_false;
         status = failed ? 1 : 0;
         if (kind == IO_FILE && label && is_http_url(label)) {
             kind = IO_HTTP;
         }
+    }
+    if (!label) {
+        /* No text to show (a command given as an array, a prepared mysqli statement): the function names it. */
+        label = zend_string_init(p->w->display, strlen(p->w->display), 0);
     }
     if (nebula_request.active) {
         emit(kind, p->start_ns, elapsed, status, label ? ZSTR_VAL(label) : "", label ? ZSTR_LEN(label) : 0,

@@ -199,6 +199,39 @@ tr.clickable { cursor: pointer; }
 .io-kind.sql { background: #1e2a44; color: #93b4ff; }
 .io-kind.http { background: #2a1f3d; color: #c4a5ff; }
 .io-kind.file { background: #2b2a1a; color: #e5d27a; }
+.io-kind.cache { background: #13302a; color: #6ee7c8; }
+.io-kind.queue { background: #33231a; color: #fdba74; }
+.io-kind.exec { background: #3a1d24; color: #fda4af; }
+.io-kind.sleep { background: #262a30; color: #a8b3c2; }
+
+/* Recommendations above the views */
+.advice { margin: 0 0 10px; border: 1px solid #5a4a1f; background: #221d10; border-radius: 6px; padding: 8px 12px; }
+.advice > summary { cursor: pointer; font-weight: 600; color: #fbd38d; }
+.advice ol { list-style: none; margin: 8px 0 2px; padding: 0; display: grid; gap: 8px; }
+.advice li { display: grid; grid-template-columns: 64px 1fr; gap: 2px 10px; }
+.advice .sev { grid-row: span 3; align-self: start; text-align: center; border-radius: 4px; font-size: 11px; font-weight: 700; padding: 2px 0; text-transform: uppercase; }
+.advice .sev.high { background: #4a1d1d; color: #fca5a5; }
+.advice .sev.medium { background: #4a3a14; color: #fcd34d; }
+.advice .sev.low { background: #1f2a3a; color: #93c5fd; }
+.advice .title { font-weight: 600; }
+.advice .detail { color: var(--muted, #8b95a5); font-size: 12px; word-break: break-word; }
+.advice .detail.code { font-family: var(--mono); }
+.advice .fix { font-size: 12px; }
+.advice .fix::before { content: "Fix: "; color: #6ee7a8; font-weight: 600; }
+
+/* Timeline */
+.timeline-wrap { position: relative; overflow: hidden; }
+#timeline { display: block; width: 100%; cursor: grab; }
+#timeline.dragging { cursor: grabbing; }
+
+/* Bookmarklet */
+.bookmarklet { position: relative; }
+.bookmarklet > summary { list-style: none; cursor: pointer; }
+.bookmarklet > summary::-webkit-details-marker { display: none; }
+.bookmarklet-panel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: 340px; padding: 10px 12px; background: #161a20; border: 1px solid #2c323c; border-radius: 6px; font-size: 12px; box-shadow: 0 6px 20px #0008; }
+.bookmarklet-panel p { margin: 0 0 8px; }
+.bookmarklet-panel label { display: grid; gap: 4px; }
+.bookmarklet-link { background: #f59e0b; color: #111; font-weight: 600; cursor: move; }
 .loop { display: inline-block; border-radius: 4px; padding: 0 5px; margin-right: 4px; font-size: 11px; font-weight: 600; background: #3d2a10; color: var(--accent); }
 .io-wrap td.statement { font-family: var(--mono); font-size: 12px; max-width: 0; width: 55%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .io-wrap td.hot { color: var(--accent); font-weight: 600; }

@@ -46,6 +46,7 @@ jobs:
           mkdir -p dist/package
           for arch in amd64 arm64; do
             cp dist/agent/nebula-agent-linux-$arch dist/package/nebula-agent
+            cp dist/agent/nebula-linux-$arch dist/package/nebula
             for format in deb rpm; do
               VERSION=${GITHUB_REF_NAME#v} ARCH=$arch "$(go env GOPATH)/bin/nfpm" package -f packaging/nfpm.yaml -p $format -t dist/agent/
             done

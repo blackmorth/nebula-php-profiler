@@ -40,8 +40,12 @@ type savedRequest struct {
 	Stacks        []*Stack                      `json:"stacks"`
 	Calls         map[string]*protocol.CallStat `json:"calls,omitempty"`
 	Frames        map[uint32]string             `json:"frames,omitempty"`
+	Facts         map[string]string             `json:"facts,omitempty"`
 	Events        []protocol.Event              `json:"events,omitempty"`
 	EventsDropped uint64                        `json:"events_dropped,omitempty"`
+	// Timeline: offset, weight and index in Stacks of each sample, in order.
+	Timeline          [][3]uint64 `json:"timeline,omitempty"`
+	TimelineTruncated bool        `json:"timeline_truncated,omitempty"`
 }
 
 func toSaved(r *Request) *savedRequest {
@@ -52,16 +56,26 @@ func toSaved(r *Request) *savedRequest {
 		Calls: make(map[string]*protocol.CallStat, len(r.calls)), Frames: make(map[uint32]string, len(r.frames)),
 		Events: append([]protocol.Event(nil), r.events...), EventsDropped: r.EventsDropped,
 	}
+	index := make(map[*Stack]uint64, len(r.stacks))
 	for _, st := range r.stacks {
 		copied := *st
+		index[st] = uint64(len(out.Stacks))
 		out.Stacks = append(out.Stacks, &copied)
 	}
+	for _, p := range r.timeline {
+		out.Timeline = append(out.Timeline, [3]uint64{p.OffsetNs, uint64(p.Weight), index[p.Stack]})
+	}
+	out.TimelineTruncated = r.TimelineTruncated
 	for k, c := range r.calls {
 		copied := *c
 		out.Calls[k] = &copied
 	}
 	for k, v := range r.frames {
 		out.Frames[k] = v
+	}
+	out.Facts = make(map[string]string, len(r.facts))
+	for k, v := range r.facts {
+		out.Facts[k] = v
 	}
 	return out
 }
@@ -80,11 +94,21 @@ func fromSaved(s *savedRequest) *Request {
 	for _, st := range s.Stacks {
 		r.stacks[strings.Join(st.Frames, frameSeparator)] = st
 	}
+	for _, p := range s.Timeline {
+		if p[2] < uint64(len(s.Stacks)) {
+			r.timeline = append(r.timeline, TimelinePoint{OffsetNs: p[0], Weight: uint32(p[1]), Stack: s.Stacks[p[2]]})
+		}
+	}
+	r.TimelineTruncated = s.TimelineTruncated
 	if r.calls == nil {
 		r.calls = map[string]*protocol.CallStat{}
 	}
 	if r.frames == nil {
 		r.frames = map[uint32]string{}
+	}
+	r.facts = s.Facts
+	if r.facts == nil {
+		r.facts = map[string]string{}
 	}
 	return r
 }

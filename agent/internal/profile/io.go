@@ -10,7 +10,8 @@ import (
 )
 
 // Kind names of events, as the API reports them.
-var kindNames = map[uint8]string{protocol.KindSQL: "sql", protocol.KindHTTP: "http", protocol.KindFile: "file"}
+var kindNames = map[uint8]string{protocol.KindSQL: "sql", protocol.KindHTTP: "http", protocol.KindFile: "file",
+	protocol.KindCache: "cache", protocol.KindQueue: "queue", protocol.KindExec: "exec", protocol.KindSleep: "sleep"}
 
 // RepeatedAt is how many runs of the same statement from the same place, in one request, make a loop worth
 // flagging: the N+1 pattern (one query per item of a list) or one HTTP call per image.
@@ -178,6 +179,7 @@ var (
 	sqlNumber  = regexp.MustCompile(`\b\d+(?:\.\d+)?\b`)
 	sqlList    = regexp.MustCompile(`\(\s*\?(?:\s*,\s*\?)+\s*\)`)
 	sqlSpace   = regexp.MustCompile(`\s+`)
+	keyNumber  = regexp.MustCompile(`\d+`)
 	pathNumber = regexp.MustCompile(`\d`)
 )
 
@@ -195,6 +197,9 @@ func Fingerprint(kind uint8, label string) string {
 			return u.Scheme + "://" + u.Host + genericPath(u.Path)
 		}
 		return genericPath(label)
+	case protocol.KindCache, protocol.KindQueue, protocol.KindExec, protocol.KindSleep:
+		// "GET user:42" and "GET user:43" are one statement; so are two sleeps of different lengths.
+		return keyNumber.ReplaceAllString(label, "?")
 	default:
 		return genericPath(label)
 	}

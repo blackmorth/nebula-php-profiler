@@ -36,7 +36,9 @@ agent:
 	@mkdir -p dist/agent
 	for arch in amd64 arm64; do \
 		(cd agent && CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath \
-			-ldflags="-s -w -X main.version=$(VERSION)" -o ../dist/agent/nebula-agent-linux-$$arch ./cmd/nebula-agent) || exit 1; \
+			-ldflags="-s -w -X main.version=$(VERSION)" -o ../dist/agent/nebula-agent-linux-$$arch ./cmd/nebula-agent && \
+		 CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath \
+			-ldflags="-s -w -X main.version=$(VERSION)" -o ../dist/agent/nebula-linux-$$arch ./cmd/nebula) || exit 1; \
 	done
 
 probe:

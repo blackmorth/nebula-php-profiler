@@ -57,6 +57,13 @@ func Encode(msg any) []byte {
 			w.u32(f.ID)
 			w.str(f.Name)
 		}
+	case *Facts:
+		w.buf[3] = TypeFacts
+		w.u64(m.RequestID)
+		for _, f := range m.Entries {
+			w.str(f.Key)
+			w.str(f.Value)
+		}
 	case *Events:
 		w.buf[3] = TypeEvents
 		w.u64(m.RequestID)

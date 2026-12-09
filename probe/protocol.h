@@ -24,6 +24,7 @@ enum nebula_msg_type {
     NEBULA_MSG_HEARTBEAT     = 5,
     NEBULA_MSG_FRAMES        = 6,
     NEBULA_MSG_EVENTS        = 7,
+    NEBULA_MSG_FACTS         = 8,
 };
 
 /* Datagrams stay well under the default Unix datagram limits. */
@@ -50,5 +51,7 @@ void nebula_transport_open(const char *socket_path);
 void nebula_transport_close(void);
 /* Returns true when the datagram left, false when it was dropped. */
 bool nebula_transport_send(const nebula_writer *w);
+/* For the beginning, settings and end of a request: waits up to 2 ms for room in the agent's socket. */
+bool nebula_transport_send_control(const nebula_writer *w);
 
 #endif

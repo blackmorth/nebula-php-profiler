@@ -75,6 +75,26 @@ func New(store *profile.Store, version string) http.Handler {
 		}
 	})
 
+	mux.HandleFunc("GET /api/timeline/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, err := profile.ParseID(r.PathValue("id"))
+		if err != nil {
+			http.Error(w, "invalid request id", http.StatusBadRequest)
+			return
+		}
+		t, ok := store.Timeline(id, r.URL.Query().Get("group") == "1")
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(w, t)
+	})
+
+	mux.HandleFunc("GET /api/recommendations", func(w http.ResponseWriter, r *http.Request) {
+		if sel, ok := selector(w, r); ok {
+			writeJSON(w, store.Recommendations(sel))
+		}
+	})
+
 	mux.HandleFunc("GET /api/collapsed", func(w http.ResponseWriter, r *http.Request) {
 		if sel, ok := selector(w, r); ok {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")

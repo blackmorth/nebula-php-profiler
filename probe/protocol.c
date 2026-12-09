@@ -6,6 +6,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 void nebula_writer_init(nebula_writer *w, uint8_t *buf, size_t cap, uint8_t msg_type)
@@ -141,4 +142,22 @@ bool nebula_transport_send(const nebula_writer *w)
                       (const struct sockaddr *)&agent_addr, agent_addr_len);
     } while (sent < 0 && errno == EINTR);
     return sent == (ssize_t)w->len;
+}
+
+bool nebula_transport_send_control(const nebula_writer *w)
+{
+    /* The agent's socket holds only a few datagrams (net.unix.max_dgram_qlen); under a burst, wait for it a little,
+     * at most 2 ms, rather than lose the beginning or the end of a request. */
+    for (int attempt = 0; attempt < 20; attempt++) {
+        errno = 0;
+        if (nebula_transport_send(w)) {
+            return true;
+        }
+        if (errno != EAGAIN && errno != EWOULDBLOCK) {
+            return false;
+        }
+        struct timespec pause = {0, 100000};
+        nanosleep(&pause, NULL);
+    }
+    return false;
 }

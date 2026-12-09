@@ -65,8 +65,31 @@ func removeStaleSocket(path string) error {
 	return os.Remove(path)
 }
 
+// queued is how many datagrams wait between the socket and the store. The kernel keeps only a few in the socket
+// (net.unix.max_dgram_qlen, 10 by default) and the probes drop what does not fit, so the socket is read without
+// waiting for the store.
+const queued = 8192
+
 // Serve reads datagrams until Close.
 func (l *Listener) Serve(sink Sink) error {
+	datagrams := make(chan []byte, queued)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for d := range datagrams {
+			msg, err := protocol.Decode(d)
+			if errors.Is(err, protocol.ErrUnknownType) {
+				continue
+			}
+			if err != nil {
+				sink.Malformed()
+				continue
+			}
+			sink.Apply(msg)
+		}
+	}()
+	defer func() { close(datagrams); <-done }()
+
 	buf := make([]byte, 1<<16)
 	for {
 		n, _, err := l.conn.ReadFromUnix(buf)
@@ -76,15 +99,7 @@ func (l *Listener) Serve(sink Sink) error {
 			}
 			return err
 		}
-		msg, err := protocol.Decode(buf[:n])
-		if errors.Is(err, protocol.ErrUnknownType) {
-			continue
-		}
-		if err != nil {
-			sink.Malformed()
-			continue
-		}
-		sink.Apply(msg)
+		datagrams <- append([]byte(nil), buf[:n]...)
 	}
 }
 

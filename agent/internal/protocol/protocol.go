@@ -19,7 +19,20 @@ const (
 	TypeHeartbeat    = 5
 	TypeFrames       = 6
 	TypeEvents       = 7
+	TypeFacts        = 8
 )
+
+// Fact is one setting of the PHP that ran a request ("opcache" = "on", "xdebug.mode" = "debug"...).
+type Fact struct {
+	Key   string
+	Value string
+}
+
+// Facts carries the settings the recommendations look at, sent once per request.
+type Facts struct {
+	RequestID uint64
+	Entries   []Fact
+}
 
 // Event kinds, as in enum io_kind (probe/io.c). Kind 0 is not an event: it reports in DurationNs how many
 // events the probe left out of a request past its limit.
@@ -28,6 +41,10 @@ const (
 	KindSQL     = 1
 	KindHTTP    = 2
 	KindFile    = 3
+	KindCache   = 4 // Redis, Memcached
+	KindQueue   = 5 // AMQP
+	KindExec    = 6 // proc_open, shell_exec...
+	KindSleep   = 7 // sleep, usleep...
 )
 
 // Frame names a PHP function once per request; events refer to it by id.
@@ -218,6 +235,12 @@ func Decode(datagram []byte) (any, error) {
 		f := &Frames{RequestID: r.u64()}
 		for len(r.buf) > 0 && r.err == nil {
 			f.Entries = append(f.Entries, Frame{ID: r.u32(), Name: r.str()})
+		}
+		msg = f
+	case TypeFacts:
+		f := &Facts{RequestID: r.u64()}
+		for len(r.buf) > 0 && r.err == nil {
+			f.Entries = append(f.Entries, Fact{Key: r.str(), Value: r.str()})
 		}
 		msg = f
 	case TypeEvents:

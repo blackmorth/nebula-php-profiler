@@ -1,0 +1,21 @@
+{% extends '@WebProfiler/Profiler/layout.html.twig' %}
+
+{% block toolbar %}
+    {% set icon %}
+        <span class="sf-toolbar-value">Nebula</span>
+    {% endset %}
+    {% set text %}
+        <div class="sf-toolbar-info-piece">
+            {% if collector.url %}
+                <a href="{{ collector.url }}" target="_blank" rel="noopener">Open profile {{ collector.requestId }}</a>
+            {% elseif collector.requestId %}
+                <b>Profile</b><span>{{ collector.requestId }} (set NEBULA_UI_URL for a link)</span>
+            {% elseif collector.loaded %}
+                <span>Not profiled: send X-Nebula-Profile, or use the bookmarklet of the Nebula interface.</span>
+            {% else %}
+                <span>The nebula extension is not loaded.</span>
+            {% endif %}
+        </div>
+    {% endset %}
+    {{ include('@WebProfiler/Profiler/toolbar_item.html.twig', { link: false, status: collector.requestId ? 'green' : '' }) }}
+{% endblock %}

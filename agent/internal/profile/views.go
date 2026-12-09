@@ -17,13 +17,16 @@ func ParseID(s string) (uint64, error) { return strconv.ParseUint(s, 10, 64) }
 
 // Node is a call tree node; times are inclusive unless named Self.
 type Node struct {
-	Name      string  `json:"name"`
-	WallNs    uint64  `json:"wall_ns"`
-	SelfNs    uint64  `json:"self_ns"`
-	CPUNs     uint64  `json:"cpu_ns"`
-	SelfCPUNs uint64  `json:"self_cpu_ns"`
-	Samples   uint64  `json:"samples"`
-	Children  []*Node `json:"children,omitempty"`
+	Name      string `json:"name"`
+	WallNs    uint64 `json:"wall_ns"`
+	SelfNs    uint64 `json:"self_ns"`
+	CPUNs     uint64 `json:"cpu_ns"`
+	SelfCPUNs uint64 `json:"self_cpu_ns"`
+	Samples   uint64 `json:"samples"`
+	// Memory gained while the function (with what it called, or alone for Self) ran; see Stack.MemBytes.
+	MemBytes     uint64  `json:"mem_bytes"`
+	SelfMemBytes uint64  `json:"self_mem_bytes"`
+	Children     []*Node `json:"children,omitempty"`
 
 	index map[string]*Node
 }
@@ -77,6 +80,7 @@ func (s *Store) Profile(sel Selector) Profile {
 			root.WallNs += wall
 			root.CPUNs += st.CPUNs
 			root.Samples += st.Samples
+			root.MemBytes += st.MemBytes
 			frames := st.Frames
 			if sel.GroupLibraries {
 				frames = groupLibraries(frames, s.appNamespaces)
@@ -87,9 +91,11 @@ func (s *Store) Profile(sel Selector) Profile {
 				node.WallNs += wall
 				node.CPUNs += st.CPUNs
 				node.Samples += st.Samples
+				node.MemBytes += st.MemBytes
 			}
 			node.SelfNs += wall
 			node.SelfCPUNs += st.CPUNs
+			node.SelfMemBytes += st.MemBytes
 		}
 	}
 	p.SampledNs = root.WallNs
@@ -109,6 +115,9 @@ type Function struct {
 	CountedSelfNs uint64 `json:"counted_self_ns"`
 	MaxCallNs     uint64 `json:"max_call_ns"`
 	Memory        int64  `json:"memory"`
+	// Sampled memory gained, see Stack.MemBytes.
+	SelfMemBytes      uint64 `json:"self_mem_bytes"`
+	InclusiveMemBytes uint64 `json:"inclusive_mem_bytes"`
 }
 
 // Functions ranks functions by sampled self time, then by counted time.
@@ -133,12 +142,15 @@ func (s *Store) Functions(sel Selector) []Function {
 			leaf := get(st.Frames[len(st.Frames)-1])
 			leaf.SelfNs += wall
 			leaf.SelfCPUNs += st.CPUNs
+			leaf.SelfMemBytes += st.MemBytes
 			// A recursive function appears several times in a stack but spends the time once.
 			seen := map[string]bool{}
 			for _, frame := range st.Frames {
 				if !seen[frame] {
 					seen[frame] = true
-					get(frame).InclusiveNs += wall
+					f := get(frame)
+					f.InclusiveNs += wall
+					f.InclusiveMemBytes += st.MemBytes
 				}
 			}
 		}

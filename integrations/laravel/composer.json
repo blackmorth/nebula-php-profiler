@@ -1,0 +1,10 @@
+{
+    "name": "blackmorth/nebula-laravel",
+    "description": "Link from Laravel Debugbar to the Nebula PHP Profiler profile of the same request",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.2",
+        "php-debugbar/php-debugbar": "^1.0 || ^2.0"
+    },
+    "autoload": { "psr-4": { "Nebula\\Laravel\\": "src/" } }
+}

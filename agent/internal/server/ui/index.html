@@ -15,6 +15,15 @@
   <div class="actions">
     <label class="toggle"><input type="checkbox" id="auto" checked> live</label>
     <button id="refresh" type="button">Refresh</button>
+    <details class="bookmarklet">
+      <summary class="button" title="Profile pages from your browser, without an extension">Browser</summary>
+      <div class="bookmarklet-panel">
+        <p>Drag this button to your bookmarks bar. On a page of your site, click it: the page reloads with the
+          <code>nebula_profile</code> cookie and every request of that site is profiled, until you click it again.</p>
+        <p><a id="bookmarklet" class="button bookmarklet-link" href="#">Nebula profile</a></p>
+        <label>Trigger key, when <code>nebula.trigger_key</code> is set <input id="bookmarklet-key" type="text" autocomplete="off" spellcheck="false"></label>
+      </div>
+    </details>
     <button id="share" type="button" title="Copy a link to what is on screen: the view and the selected request">Copy link</button>
     <a id="export" class="button" href="api/collapsed" download="nebula.folded" title="Folded stacks for flamegraph.pl or speedscope">Export</a>
     <button id="reset" type="button" class="danger">Clear</button>
@@ -42,14 +51,21 @@
         <button role="tab" data-view="graph">Call graph</button>
         <button role="tab" data-view="tree">Call tree</button>
         <button role="tab" data-view="io">I/O</button>
+        <button role="tab" data-view="timeline">Timeline</button>
         <button role="tab" data-view="functions">Functions</button>
         <button role="tab" data-view="endpoints">Endpoints</button>
         <button role="tab" data-view="compare">Compare</button>
       </nav>
     </div>
 
+    <section id="advice" class="advice" hidden></section>
+
     <div id="view-flame" class="view">
       <div class="toolbar">
+        <select id="flame-metric" aria-label="Measure">
+          <option value="wall">Wall time</option>
+          <option value="memory">Memory allocated</option>
+        </select>
         <input id="flame-search" type="search" placeholder="Highlight functions…" aria-label="Highlight functions">
         <button id="flame-unzoom" type="button">Reset zoom</button>
         <label class="check" title="Show only the way into and out of each library, not the calls it chains internally"><input class="group-libraries" type="checkbox"> Group libraries</label>
@@ -66,7 +82,7 @@
         <label class="check" title="Show only the way into and out of each library, not the calls it chains internally"><input class="group-libraries" type="checkbox"> Group libraries</label>
       </div>
       <div class="table-wrap"><table class="tree">
-        <thead><tr><th>Function</th><th class="num">Inclusive</th><th class="num">%</th><th class="num">Self</th><th class="num">CPU</th><th class="num">Samples</th></tr></thead>
+        <thead><tr><th>Function</th><th class="num">Inclusive</th><th class="num">%</th><th class="num">Self</th><th class="num">CPU</th><th class="num" title="Memory allocated while the function ran, sampled">Memory</th><th class="num">Samples</th></tr></thead>
         <tbody id="tree-body"></tbody>
       </table></div>
     </div>
@@ -88,7 +104,7 @@
       <div class="toolbar">
         <input id="io-search" type="search" placeholder="Filter statements…" aria-label="Filter statements">
         <select id="io-kind" aria-label="Kind">
-          <option value="">SQL, HTTP and files</option><option value="sql">SQL</option><option value="http">HTTP</option><option value="file">Files</option>
+          <option value="">All kinds</option><option value="sql">SQL</option><option value="http">HTTP</option><option value="file">Files</option><option value="cache">Cache</option><option value="queue">Queue</option><option value="exec">Commands</option><option value="sleep">Sleep</option>
         </select>
         <span class="hint">The same statement with other values is one row. <span class="loop">loop</span> marks a statement run 5 times or more from the same place in one request (N+1).</span>
       </div>
@@ -115,6 +131,16 @@
       </div>
     </div>
 
+    <div id="view-timeline" class="view" hidden>
+      <div class="toolbar">
+        <button id="timeline-reset" type="button">Reset zoom</button>
+        <label class="check" title="Show only the way into and out of each library, not the calls it chains internally"><input class="group-libraries" type="checkbox"> Group libraries</label>
+        <span class="hint">The call stack over time, above the queries and calls the request waited for. Wheel to zoom, drag to move.</span>
+      </div>
+      <p id="timeline-hint" class="empty">Select one request to see it over time.</p>
+      <div class="timeline-wrap"><canvas id="timeline"></canvas></div>
+    </div>
+
     <div id="view-functions" class="view" hidden>
       <div class="toolbar">
         <input id="fn-search" type="search" placeholder="Filter functions…" aria-label="Filter functions">
@@ -130,7 +156,8 @@
           <th data-key="counted_wall_ns" class="num">Counted time</th>
           <th data-key="avg_ns" class="num">Per call</th>
           <th data-key="max_call_ns" class="num">Slowest call</th>
-          <th data-key="memory" class="num">Memory</th>
+          <th data-key="inclusive_mem_bytes" class="num" title="Memory allocated while the function ran (with what it called), sampled">Allocated</th>
+          <th data-key="memory" class="num" title="Net memory of the counted calls (nebula.call_stats)">Net memory</th>
         </tr></thead>
         <tbody></tbody>
       </table></div>

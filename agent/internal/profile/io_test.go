@@ -17,6 +17,8 @@ func TestFingerprint(t *testing.T) {
 		{protocol.KindSQL, "SELECT  *\n FROM planet  WHERE id = ?", "SELECT * FROM planet WHERE id = ?"},
 		{protocol.KindHTTP, "http://minio:9000/media/cache/thumb/uploads/photo-12.jpg?X-Amz=1", "http://minio:9000/media/cache/thumb/uploads/*"},
 		{protocol.KindFile, "/var/www/var/cache/prod/pools/ab12cd", "/var/www/var/cache/prod/pools/*"},
+		{protocol.KindCache, "GET user:42:profile", "GET user:?:profile"},
+		{protocol.KindSleep, "usleep(15000)", "usleep(?)"},
 	}
 	for _, c := range cases {
 		if got := Fingerprint(c.kind, c.label); got != c.want {

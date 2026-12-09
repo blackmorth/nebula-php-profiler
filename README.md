@@ -147,11 +147,17 @@ worker's loop (`FrankenPhpWorkerRunner::run` → `frankenphp_handle_request`) an
 | How | When |
 |---|---|
 | `X-Nebula-Profile: 1` header | one web request, from curl, the browser dev tools, Postman… |
+| `nebula_profile=1` cookie | every request of a site from your browser: the **Browser** button of the interface gives a bookmark that sets and clears it |
+| `nebula curl URL` | one request from a terminal or a CI job, with a summary and budgets, see [Performance budgets in CI](#performance-budgets-in-ci) |
 | `NEBULA_PROFILE=1` environment variable | CLI scripts, workers, or a whole FPM pool (`env[NEBULA_PROFILE] = 1`) |
 | `nebula.sample_rate=0.01` | continuous profiling of 1 request in 100, no header needed |
 
-In production, set `nebula.trigger_key`: the header must then carry that exact value, so visitors cannot turn
-profiling on.
+In production, set `nebula.trigger_key`: the header or cookie must then carry that exact value, so visitors
+cannot turn profiling on.
+
+A profiled web request answers with an `X-Nebula-Request: <id>` header, and `nebula_request_id()` returns the
+same id while it runs. [`integrations/`](integrations/) uses it to put a **Nebula** link in the Symfony web
+profiler toolbar and in Laravel Debugbar.
 
 ```sh
 curl -H 'X-Nebula-Profile: my-secret-key' https://example.com/slow-page
@@ -180,6 +186,33 @@ While a request or job runs, the list shows it as **running** with its samples s
 was killed or crashed turns **interrupted** after three seconds without news. A child of `pcntl_fork()` does
 not carry on its parent's profile.
 
+### Performance budgets in CI
+
+`nebula` (in the agent's packages and image) sends a profiled request, waits for its profile and prints a
+summary: time, queries and calls by kind, loops, slowest functions, recommendations, and a link to the profile.
+With `--assert`, it checks the budgets of a file and exits with status 1 when one is exceeded, which fails the
+CI job:
+
+```yaml
+# .nebula.yaml
+"GET /realisations":
+  wall: < 150ms
+  sql.count: < 20
+  http.count: 0
+"*":                       # every endpoint
+  loops: 0
+  calls[PDOStatement::execute]: <= 30
+```
+
+```sh
+nebula curl --agent http://127.0.0.1:8082 --key "$NEBULA_TRIGGER_KEY" --assert .nebula.yaml -n 5 https://staging.example.org/realisations
+```
+
+Metrics: `wall`, `cpu`, `memory`, `loops`, `<kind>.count` and `<kind>.time` for `sql`, `http`, `cache`, `queue`,
+`file`, `exec`, `sleep`, and `calls[Function]` for a function counted exactly. Times take `ns`, `us`, `ms`, `s`;
+memory `KB`, `MB`, `GB`. `-n 5` sends five requests and checks the median one; `-X`, `-d` and `-H` set the
+method, body and headers; `--json` prints the measures for other tools.
+
 ## Settings
 
 | INI setting | Default | Meaning |
@@ -206,7 +239,13 @@ not carry on its parent's profile.
 
 ![Functions view](docs/images/functions.png)
 
+- **Problems found**: above the views, the recommendations for the selection, the most serious first:
+  OPcache off or checking files on every request, Xdebug loaded, Symfony in debug mode, AssetMapper checking its
+  assets on every page, the Composer autoloader searching for files, query, cache and HTTP loops (N+1), HTTP
+  calls that all fail, slow queries, many file reads or checks, sleeps and external commands. Each one says what
+  it costs per request when that can be measured, and how to fix it.
 - **Flame graph**: wider is slower. Click a frame to zoom, type in the search box to highlight a function.
+  *Memory allocated* sizes the frames by the memory gained while they ran instead: who allocates.
 - **Call graph**: one box per function, wherever it is called from, and one arrow per caller → callee, as
   thick as the time it carries. The hot path is in orange; click a box to follow its callers and callees.
   Recursion (a template rendering a template) shows as arrows going back up.
@@ -214,9 +253,15 @@ not carry on its parent's profile.
 - **I/O**: the SQL queries, HTTP calls (curl, Guzzle, `file_get_contents` on a URL) and file reads. Rows group
   a statement whatever its values; *loop* marks one run 5 times or more from the same place in one request,
   *Called from* names the first frame of your code (`-app-namespace`) or template that made it. For one
-  request, the timeline lists them in order, with a waterfall; click one for its call stack.
+  request, the timeline lists them in order, with a waterfall; click one for its call stack. Also recorded:
+  Redis (phpredis) and Memcached commands, AMQP messages, external commands (`proc_open`, `shell_exec`, `exec`,
+  `system`, `passthru`, `popen`) and sleeps (`sleep`, `usleep`, `time_nanosleep`).
+- **Timeline**: one request over time, as a flame chart: the call stack at each moment, above lanes with its
+  queries, calls and sleeps on the same axis (failures in red). Wheel to zoom, drag to move, double-click a
+  frame to fit it.
 - **Functions**: self time (spent in the function itself), inclusive time (with what it called) and CPU time,
-  all sampled; with `nebula.call_stats=1`, also the exact number of calls, the time per call and the slowest call.
+  all sampled, and the memory allocated while each ran; with `nebula.call_stats=1`, also the exact number of
+  calls, the time per call and the slowest call.
 - **Endpoints**: requests grouped by method and path, ranked by total time, with p95 and peak memory.
 - **Compare**: per-function difference between a baseline request and the current selection.
 
@@ -258,6 +303,8 @@ integers JavaScript represents exactly.
 | `GET /api/profile?requests=id,id` or `?endpoint=GET /path` | merged call tree (no parameter: all requests) |
 | `GET /api/functions?…` | per-function table, same selectors |
 | `GET /api/endpoints` | statistics per endpoint |
+| `GET /api/recommendations?…` | problems found and how to fix them, same selectors |
+| `GET /api/timeline/{id}?group=1` | samples of one request in time order, with its I/O events |
 | `GET /api/io?…` | queries, HTTP calls and file accesses: totals, groups, and the events of a single request |
 | `GET /api/collapsed?…` | folded stacks, one `frame;frame value` line per stack (microseconds) |
 | `POST /api/reset` | forgets every request |

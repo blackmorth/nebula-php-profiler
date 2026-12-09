@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.4.0
+
+- Recommendations: "N problems found" above each profile, the most serious first, each with what it costs and
+  how to fix it: OPcache missing, off or checking files on every request; Xdebug loaded; Symfony in debug mode;
+  AssetMapper checking its assets on every page; the Composer autoloader searching for files; query, cache and
+  HTTP loops (N+1); HTTP calls that all fail; slow queries; many file reads or checks; sleeps; external
+  commands. The probe reports the settings they need in a new message (type 8). `GET /api/recommendations`.
+- Memory per function: the memory gained between two samples is charged to the stack that ran, for a flame
+  graph sized by memory allocated (who allocates), and Memory columns in the call tree and Functions view.
+- Timeline view: one request over time as a flame chart, above lanes with its I/O on the same axis.
+  `GET /api/timeline/{id}`.
+- More waits recorded: Redis (phpredis) and Memcached commands, AMQP messages, external commands (`proc_open`,
+  `shell_exec`, `exec`, `system`, `passthru`, `popen`) and sleeps (`sleep`, `usleep`, `time_nanosleep`,
+  `time_sleep_until`).
+- Profiling from the browser without an extension: the `nebula_profile` cookie triggers a profile like the
+  header (with `nebula.trigger_key` as its value when set); the **Browser** button gives a bookmark that sets and
+  clears it.
+- A profiled web request answers with `X-Nebula-Request: <id>`, and `nebula_request_id()` returns it.
+  `integrations/` puts a link to the profile in the Symfony web profiler and in Laravel Debugbar.
+- `nebula curl URL`: profiles a request from a terminal or CI and prints a summary; `--assert .nebula.yaml`
+  checks performance budgets (`wall: < 150ms`, `sql.count: < 20`, `calls[...]`) and fails the job when one is
+  exceeded. In the agent's packages and Docker image.
+- The agent reads its socket without waiting for the store, and the probe waits up to 2 ms to send the begin and
+  end of a request: under bursts of concurrent requests, the kernel's queue of 10 datagrams dropped some.
+
 ## 1.3.0
 
 - SQL queries, HTTP calls and file reads (I/O view): each with its text, duration, status and the PHP code

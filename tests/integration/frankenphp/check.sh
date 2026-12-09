@@ -58,6 +58,11 @@ reads=$(for e in alpha beta; do api "/api/io?endpoint=GET%20/$e" | php -r '$t = 
 expect "worker mode: each request's file reads are in its own profile" "$reads" "12 0 "
 status=$(api "/api/endpoints" | php -r '$r = json_decode(file_get_contents("http://127.0.0.1:8082/api/requests?endpoint=GET%20/beta"), true); echo $r[0]["status"], " ", $r[0]["state"];')
 expect "worker mode: the status and end of each request are recorded" "$status" "201 done"
+idheader() { php -d error_reporting=0 -r '$c = stream_context_create(["http" => ["header" => $argv[2], "ignore_errors" => true]]); file_get_contents($argv[1], false, $c);
+    foreach ($http_response_header as $h) { if (stripos($h, "X-Nebula-Request:") === 0) { echo trim(substr($h, 17)); } }' "$1" "$2"; }
+expect "worker mode: a profiled request answers with its id" "$(idheader http://127.0.0.1:8091/alpha "X-Nebula-Profile: 1" | grep -c '^[0-9][0-9]*$')" 1
+expect "worker mode: the nebula_profile cookie triggers a profile" "$(idheader http://127.0.0.1:8091/beta "Cookie: nebula_profile=1" | grep -c '^[0-9][0-9]*$')" 1
+expect "worker mode: no id without a trigger" "$(idheader http://127.0.0.1:8091/beta "X-Other: 1")" ""
 kill $server; wait $server 2>/dev/null || true
 
 exit $fail

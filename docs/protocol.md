@@ -99,16 +99,29 @@ kind 0 carries their number in its duration field.
 |---|---|---|
 | request id | u64 | |
 | entries | repeated until the end of the datagram | |
-| · kind | u8 | 1 SQL, 2 HTTP, 3 file; 0 events left out |
+| · kind | u8 | 1 SQL, 2 HTTP, 3 file, 4 cache (Redis, Memcached), 5 queue (AMQP), 6 external command, 7 sleep; 0 events left out |
 | · offset | u64 | nanoseconds since the start of the request |
 | · duration | u64 | nanoseconds; for a `curl_multi` transfer, from `curl_multi_add_handle` to `curl_multi_remove_handle` |
-| · status | u16 | 1: the call failed (exception, `false`, no HTTP response); else the HTTP status of a curl call; else 0 |
-| · label | string | the SQL, URL or path, at most 4,000 bytes |
+| · status | u16 | 1: the call failed (exception, `false` except for a cache or queue, no HTTP response); else the HTTP status of a curl call; else 0 |
+| · label | string | the SQL, URL, path, command, or `GET key` for a cache, `usleep(15000)` for a sleep; at most 4,000 bytes |
 | · frame count | u16 | |
 | · frames | u32 × count | ids of the PHP functions that made the call, innermost first, user code only |
 
 The functions observed also get exact call counts, sent as call stats (type 4) named after the function
 (`PDOStatement::execute`, `curl_exec`...), whatever `nebula.call_stats` says.
+
+## 8 · facts
+
+The settings of the PHP that runs the request, sent after its begin message; the agent's recommendations read
+them. Keys are left out when they do not apply (no OPcache settings without OPcache, no `xdebug.mode` without
+Xdebug).
+
+| Field | Type | |
+|---|---|---|
+| request id | u64 | |
+| entries | repeated until the end of the datagram | |
+| · key | string | `php.version`, `opcache` (`on`, `off`, `missing`), `opcache.validate_timestamps`, `opcache.revalidate_freq`, `opcache.jit`, `opcache.jit_buffer_size`, `xdebug.mode`, `APP_ENV`, `APP_DEBUG` |
+| · value | string | |
 
 ## Compatibility
 
@@ -117,4 +130,8 @@ as malformed (`/api/status`), so a mismatched probe and agent show up instead of
 
 New message types are added without changing the version: an agent skips the types it does not know, so a
 newer probe still works with an older agent. Heartbeats (type 5) came in 1.1.0, frames and events (types 6 and
-7) in 1.3.0.
+7) in 1.3.0, facts (type 8) in 1.4.0.
+
+The agent's socket holds few datagrams (`net.unix.max_dgram_qlen`, 10 by default): the probe never waits for
+samples and events, which are dropped and counted when the socket is full, but waits up to 2 ms to send the
+begin, facts and end of a request.

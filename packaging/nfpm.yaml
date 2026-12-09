@@ -20,6 +20,10 @@ contents:
     dst: /usr/bin/nebula-agent
     file_info:
       mode: 0755
+  - src: dist/package/nebula
+    dst: /usr/bin/nebula
+    file_info:
+      mode: 0755
   - src: packaging/nebula-agent.service
     dst: /usr/lib/systemd/system/nebula-agent.service
   - src: probe/nebula.ini

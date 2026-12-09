@@ -32,7 +32,21 @@ type Stack struct {
 	Ticks   uint64 // timer ticks, see Request.IntervalNs
 	CPUNs   uint64
 	Samples uint64
+	// MemBytes is the memory the request gained while this stack ran: the rise in memory usage since the previous
+	// sample, when it rose. What a function frees is not subtracted: the graph says who allocates.
+	MemBytes uint64
 }
+
+// TimelinePoint is one sample in the order it was taken, for the timeline view.
+type TimelinePoint struct {
+	OffsetNs uint64 // since the start of the request
+	Weight   uint32 // timer ticks it stands for
+	Stack    *Stack
+}
+
+// maxTimelinePoints bounds the samples kept in order per request (20 s at the default interval); the
+// aggregated stacks keep counting past it.
+const maxTimelinePoints = 20000
 
 // Request is one profiled PHP request (or CLI run).
 type Request struct {
@@ -61,7 +75,14 @@ type Request struct {
 	stacks    map[string]*Stack
 	calls     map[string]*protocol.CallStat
 	lastCPUNs uint64
+	// lastMemory is the memory usage at the previous sample; 0 before the first one.
+	lastMemory uint64
 
+	timeline []TimelinePoint
+	// TimelineTruncated: samples past maxTimelinePoints are not in the timeline.
+	TimelineTruncated bool
+
+	facts  map[string]string // settings of the PHP that ran it, see protocol.Facts
 	frames map[uint32]string // frame names the events refer to
 	events []protocol.Event  // queries, HTTP calls and file accesses, in order
 	// EventsDropped counts the events the probe or the agent left out past their limit; they are still counted
@@ -184,6 +205,17 @@ func (s *Store) Apply(msg any) {
 			st.CPUNs += m.CPUNs - r.lastCPUNs
 			r.lastCPUNs = m.CPUNs
 		}
+		if r.lastMemory > 0 && m.Memory > r.lastMemory {
+			st.MemBytes += m.Memory - r.lastMemory
+		}
+		if m.Memory > 0 {
+			r.lastMemory = m.Memory
+		}
+		if len(r.timeline) < maxTimelinePoints {
+			r.timeline = append(r.timeline, TimelinePoint{OffsetNs: m.OffsetNs, Weight: m.Weight, Stack: st})
+		} else {
+			r.TimelineTruncated = true
+		}
 		r.Samples++
 	case *protocol.RequestEnd:
 		r := s.request(m.RequestID)
@@ -203,6 +235,11 @@ func (s *Store) Apply(msg any) {
 			c.SelfNs += e.SelfNs
 			c.Memory += e.Memory
 			c.MaxNs = max(c.MaxNs, e.MaxNs)
+		}
+	case *protocol.Facts:
+		r := s.request(m.RequestID)
+		for _, f := range m.Entries {
+			r.facts[f.Key] = f.Value
 		}
 	case *protocol.Frames:
 		r := s.request(m.RequestID)
@@ -240,7 +277,7 @@ func (s *Store) request(id uint64) *Request {
 	}
 	r := &Request{ID: id, IntervalNs: 1_000_000, Start: now, FirstSeen: now, LastSeen: now,
 		stacks: make(map[string]*Stack), calls: make(map[string]*protocol.CallStat),
-		frames: make(map[uint32]string)}
+		frames: make(map[uint32]string), facts: make(map[string]string)}
 	s.requests[id] = r
 	s.order = append(s.order, id)
 	s.evictOverCapacity()

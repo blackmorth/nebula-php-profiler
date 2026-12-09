@@ -14,6 +14,8 @@
 #include "SAPI.h"
 #include "ext/standard/info.h"
 #include "php_nebula.h"
+#include "zend_extensions.h"
+#include <inttypes.h>
 #include "protocol.h"
 #include "sampler.h"
 #include "callstats.h"
@@ -92,7 +94,6 @@ static bool flag_set(const char *value)
     return value && value[0] && strcmp(value, "0") != 0;
 }
 
-/* The X-Nebula-Profile header, or NULL; the caller frees it. */
 static bool is_frankenphp(void)
 {
     return strcmp(sapi_module.name, "frankenphp") == 0;
@@ -102,7 +103,7 @@ static bool is_frankenphp(void)
  * FrankenPHP's getenv reads the process environment only, and in worker mode $_SERVER is filled after the
  * request has started: frankenphp_request_headers() gives the headers of the request being served.
  */
-static char *frankenphp_trigger_header(void)
+static char *frankenphp_header(const char *header_name)
 {
     static const char function_name[] = "frankenphp_request_headers";
     if (!SG(request_info).request_method
@@ -117,7 +118,8 @@ static char *frankenphp_trigger_header(void)
         zend_string *key;
         zval *value;
         ZEND_HASH_FOREACH_STR_KEY_VAL(Z_ARRVAL(headers), key, value) {
-            if (key && Z_TYPE_P(value) == IS_STRING && zend_string_equals_literal_ci(key, "X-Nebula-Profile")) {
+            if (key && Z_TYPE_P(value) == IS_STRING && ZSTR_LEN(key) == strlen(header_name)
+                && zend_binary_strcasecmp(ZSTR_VAL(key), ZSTR_LEN(key), header_name, ZSTR_LEN(key)) == 0) {
                 found = estrndup(Z_STRVAL_P(value), Z_STRLEN_P(value));
                 break;
             }
@@ -128,15 +130,16 @@ static char *frankenphp_trigger_header(void)
     return found;
 }
 
-static char *trigger_header(void)
+/* A header of the request (header_name "X-Nebula-Profile", cgi_name "HTTP_X_NEBULA_PROFILE"), or NULL; efree it. */
+static char *request_header(const char *header_name, const char *cgi_name)
 {
-    static const char name[] = "HTTP_X_NEBULA_PROFILE";
+    size_t name_len = strlen(cgi_name);
     if (is_frankenphp()) {
-        return frankenphp_trigger_header();
+        return frankenphp_header(header_name);
     }
     /* PHP-FPM and Apache answer from their request environment, without building $_SERVER. */
     if (sapi_module.getenv) {
-        return sapi_getenv((char *)name, sizeof(name) - 1);
+        return sapi_getenv((char *)cgi_name, name_len);
     }
     /* Other SAPIs (the built-in web server) only expose headers through $_SERVER. */
     if (!SG(request_info).request_method || !zend_is_auto_global_str(ZEND_STRL("_SERVER"))) {
@@ -146,11 +149,52 @@ static char *trigger_header(void)
     if (!server || Z_TYPE_P(server) != IS_ARRAY) {
         return NULL;
     }
-    zval *value = zend_hash_str_find(Z_ARRVAL_P(server), name, sizeof(name) - 1);
+    zval *value = zend_hash_str_find(Z_ARRVAL_P(server), cgi_name, name_len);
     if (!value || Z_TYPE_P(value) != IS_STRING) {
         return NULL;
     }
     return estrndup(Z_STRVAL_P(value), Z_STRLEN_P(value));
+}
+
+/*
+ * The nebula_profile cookie, set by the bookmarklet of the agent's interface: a browser can then ask for profiles
+ * without an extension to add headers. Returns its value (efree it) or NULL.
+ */
+static char *trigger_cookie(void)
+{
+    char *cookies = SG(request_info).cookie_data ? estrdup(SG(request_info).cookie_data) : NULL;
+    if (!cookies) {
+        cookies = request_header("Cookie", "HTTP_COOKIE");
+    }
+    if (!cookies) {
+        return NULL;
+    }
+    char *found = NULL;
+    static const char name[] = "nebula_profile=";
+    for (char *p = cookies; *p && !found; ) {
+        while (*p == ' ' || *p == ';') {
+            p++;
+        }
+        char *end = strchr(p, ';');
+        size_t len = end ? (size_t)(end - p) : strlen(p);
+        if (len >= sizeof(name) - 1 && strncmp(p, name, sizeof(name) - 1) == 0) {
+            found = estrndup(p + sizeof(name) - 1, len - (sizeof(name) - 1));
+        }
+        p += len;
+    }
+    efree(cookies);
+    return found;
+}
+
+static bool trigger_matches(char *value)
+{
+    if (!value) {
+        return false;
+    }
+    const char *key = NEBULA_G(trigger_key);
+    bool wanted = (key && key[0]) ? strcmp(value, key) == 0 : flag_set(value);
+    efree(value);
+    return wanted;
 }
 
 static bool request_wants_profile(void)
@@ -162,14 +206,11 @@ static bool request_wants_profile(void)
         return true;
     }
 
-    char *header = trigger_header();
-    if (header) {
-        const char *key = NEBULA_G(trigger_key);
-        bool wanted = (key && key[0]) ? strcmp(header, key) == 0 : flag_set(header);
-        efree(header);
-        if (wanted) {
-            return true;
-        }
+    if (trigger_matches(request_header("X-Nebula-Profile", "HTTP_X_NEBULA_PROFILE"))) {
+        return true;
+    }
+    if (SG(request_info).request_method && trigger_matches(trigger_cookie())) {
+        return true;
     }
     return NEBULA_G(sample_rate) > 0 && next_random() < NEBULA_G(sample_rate);
 }
@@ -215,7 +256,66 @@ static void send_request_begin(const char *unit_label)
     nebula_put_str(&w, method, strlen(method));
     nebula_put_str(&w, label, strlen(label));
     efree(label);
-    nebula_transport_send(&w);
+    nebula_transport_send_control(&w);
+}
+
+static void put_fact(nebula_writer *w, const char *key, const char *value)
+{
+    if (value) {
+        nebula_put_str(w, key, strlen(key));
+        nebula_put_str(w, value, strlen(value));
+    }
+}
+
+static const char *ini_value(const char *name)
+{
+    return zend_ini_string_ex((char *)name, strlen(name), 0, NULL);
+}
+
+/* An environment variable of the request (FPM passes them as FastCGI parameters), else of the process; efree it. */
+static char *request_env(const char *name)
+{
+    char *value = sapi_module.getenv ? sapi_getenv((char *)name, strlen(name)) : NULL;
+    if (!value && getenv(name)) {
+        value = estrdup(getenv(name));
+    }
+    return value;
+}
+
+/*
+ * The settings the agent's recommendations look at: whether OPcache runs and checks files for changes, Xdebug,
+ * the application environment. Sent once per profiled unit.
+ */
+static void send_facts(void)
+{
+    nebula_writer w;
+    nebula_writer_init(&w, dgram, sizeof(dgram), NEBULA_MSG_FACTS);
+    nebula_put_u64(&w, nebula_request.id);
+    put_fact(&w, "php.version", PHP_VERSION);
+    bool cli = strcmp(sapi_module.name, "cli") == 0 || strcmp(sapi_module.name, "phpdbg") == 0;
+    if (!zend_get_extension("Zend OPcache")) {
+        put_fact(&w, "opcache", "missing");
+    } else {
+        const char *enable = ini_value(cli ? "opcache.enable_cli" : "opcache.enable");
+        put_fact(&w, "opcache", enable && (strcmp(enable, "1") == 0 || strcasecmp(enable, "on") == 0) ? "on" : "off");
+        put_fact(&w, "opcache.validate_timestamps", ini_value("opcache.validate_timestamps"));
+        put_fact(&w, "opcache.revalidate_freq", ini_value("opcache.revalidate_freq"));
+        put_fact(&w, "opcache.jit", ini_value("opcache.jit"));
+        put_fact(&w, "opcache.jit_buffer_size", ini_value("opcache.jit_buffer_size"));
+    }
+    if (zend_get_extension("Xdebug") || zend_hash_str_exists(&module_registry, "xdebug", sizeof("xdebug") - 1)) {
+        const char *mode = ini_value("xdebug.mode");
+        put_fact(&w, "xdebug.mode", mode && mode[0] ? mode : "develop");
+    }
+    static const char *env_names[] = {"APP_ENV", "APP_DEBUG"};
+    for (size_t i = 0; i < sizeof(env_names) / sizeof(env_names[0]); i++) {
+        char *value = request_env(env_names[i]);
+        if (value) {
+            put_fact(&w, env_names[i], value);
+            efree(value);
+        }
+    }
+    nebula_transport_send_control(&w);
 }
 
 static void send_request_end(void)
@@ -229,7 +329,7 @@ static void send_request_end(void)
     nebula_put_u32(&w, nebula_request.samples);
     nebula_put_u32(&w, nebula_request.dropped);
     nebula_put_u16(&w, (uint16_t)SG(sapi_headers).http_response_code);
-    nebula_transport_send(&w);
+    nebula_transport_send_control(&w);
 }
 
 /*
@@ -296,6 +396,23 @@ static PHP_MSHUTDOWN_FUNCTION(nebula)
     return SUCCESS;
 }
 
+/*
+ * A profiled web request answers with its id: nebula curl finds its profile with it, and so can a debug toolbar
+ * (or call nebula_request_id()).
+ */
+static void expose_request_id(void)
+{
+    if (!SG(request_info).request_method || SG(headers_sent)) {
+        return;
+    }
+    char line[64];
+    int len = snprintf(line, sizeof(line), "X-Nebula-Request: %" PRIu64, nebula_request.id);
+    sapi_header_line header = {0};
+    header.line = line;
+    header.line_len = (size_t)len;
+    sapi_header_op(SAPI_HEADER_REPLACE, &header);
+}
+
 /* A profiled unit is a request, or a job of a long-running script delimited by nebula_start(). */
 static void unit_begin(const char *unit_label)
 {
@@ -326,6 +443,10 @@ static void unit_begin(const char *unit_label)
     nebula_request.active = true;
 
     send_request_begin(unit_label);
+    send_facts();
+    if (!unit_label) {
+        expose_request_id();
+    }
     if (NEBULA_G(call_stats)) {
         nebula_callstats_request_start();
     }
@@ -391,6 +512,17 @@ PHP_FUNCTION(nebula_start)
 }
 
 /* nebula_stop(): void, ends the profile in progress, if any. */
+PHP_FUNCTION(nebula_request_id)
+{
+    ZEND_PARSE_PARAMETERS_NONE();
+    if (!nebula_request.active) {
+        RETURN_NULL();
+    }
+    char id[24];
+    int len = snprintf(id, sizeof(id), "%" PRIu64, nebula_request.id);
+    RETURN_STRINGL(id, len);
+}
+
 PHP_FUNCTION(nebula_stop)
 {
     ZEND_PARSE_PARAMETERS_NONE();
@@ -401,12 +533,16 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_nebula_start, 0, 1, _IS_BOOL, 0)
     ZEND_ARG_TYPE_INFO(0, label, IS_STRING, 0)
 ZEND_END_ARG_INFO()
 
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_nebula_request_id, 0, 0, IS_STRING, 1)
+ZEND_END_ARG_INFO()
+
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_nebula_stop, 0, 0, IS_VOID, 0)
 ZEND_END_ARG_INFO()
 
 static const zend_function_entry nebula_functions[] = {
     PHP_FE(nebula_start, arginfo_nebula_start)
     PHP_FE(nebula_stop, arginfo_nebula_stop)
+    PHP_FE(nebula_request_id, arginfo_nebula_request_id)
     PHP_FE_END
 };
 
