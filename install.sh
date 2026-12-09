@@ -147,9 +147,10 @@ nebula.sample_rate=0
         as_root phpenmod -v "$2" nebula
         return
     fi
-    scan=$("$1" --ini 2>/dev/null | sed -n 's/^Scan for additional .ini files in: *//p')
+    # PHP 8.5 quotes the paths it prints, earlier versions do not.
+    scan=$("$1" --ini 2>/dev/null | sed -n 's/^Scan for additional .ini files in: *//p' | tr -d '"')
     if [ -z "$scan" ] || [ "$scan" = "(none)" ]; then
-        warn "$1 reads no conf.d directory: add 'extension=nebula.so' to $("$1" --ini | sed -n 's/^Loaded Configuration File: *//p')"
+        warn "$1 reads no conf.d directory: add 'extension=nebula.so' to $("$1" --ini | sed -n 's/^Loaded Configuration File: *//p' | tr -d '"')"
         return
     fi
     # Several directories may be listed (PHP_INI_SCAN_DIR): the first one is PHP's own.
