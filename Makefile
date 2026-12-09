@@ -3,12 +3,13 @@ VERSION  ?= dev
 PHP      ?= 8.4
 PHPS     ?= 8.2 8.3 8.4 8.5
 
-.PHONY: help test lint integration bench agent probe probes demo demo-down clean
+.PHONY: help test lint integration integration-frankenphp bench agent probe probes demo demo-down clean
 
 help:
 	@echo "make test          Go unit tests"
 	@echo "make lint          gofmt and go vet"
 	@echo "make integration   end-to-end tests against PHP $(PHPS) (Docker)"
+	@echo "make integration-frankenphp  end-to-end tests with FrankenPHP, classic and worker mode (Docker)"
 	@echo "make bench         overhead of the probe on PHP $(PHP) (Docker)"
 	@echo "make agent         agent binaries for linux amd64 and arm64 in dist/agent"
 	@echo "make probe         nebula.so for PHP $(PHP) in dist/probe (Docker)"
@@ -24,6 +25,9 @@ lint:
 
 integration:
 	tests/integration/run.sh $(PHPS)
+
+integration-frankenphp:
+	tests/integration/frankenphp/run.sh
 
 bench:
 	tests/bench/run.sh $(PHP)

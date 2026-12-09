@@ -1,6 +1,8 @@
 #include "protocol.h"
 
 #include <errno.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -79,16 +81,27 @@ size_t nebula_writer_room(const nebula_writer *w)
     return w->overflow ? 0 : w->cap - w->len;
 }
 
-static int socket_fd = -1;
+/*
+ * One socket per process, shared by the PHP threads of a ZTS build and the timer threads: sending datagrams
+ * on it concurrently is safe; opening and closing are serialised, and socket_fd is published after the
+ * address it sends to.
+ */
+static atomic_int socket_fd = -1;
 static struct sockaddr_un agent_addr;
 static socklen_t agent_addr_len;
+static pthread_mutex_t transport_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 void nebula_transport_open(const char *socket_path)
 {
-    if (socket_fd >= 0 || !socket_path || !socket_path[0]) {
+    if (atomic_load(&socket_fd) >= 0 || !socket_path || !socket_path[0]) {
         return;
     }
     if (strlen(socket_path) >= sizeof(agent_addr.sun_path)) {
+        return;
+    }
+    pthread_mutex_lock(&transport_mutex);
+    if (atomic_load(&socket_fd) >= 0) {
+        pthread_mutex_unlock(&transport_mutex);
         return;
     }
     memset(&agent_addr, 0, sizeof(agent_addr));
@@ -96,31 +109,35 @@ void nebula_transport_open(const char *socket_path)
     strcpy(agent_addr.sun_path, socket_path);
     agent_addr_len = (socklen_t)sizeof(agent_addr);
 
-    socket_fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-    if (socket_fd < 0) {
-        return;
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd >= 0) {
+        /* Room for bursts of samples while the agent catches up. */
+        int sndbuf = 1 << 20;
+        setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
+        atomic_store(&socket_fd, fd);
     }
-    /* Room for bursts of samples while the agent catches up. */
-    int sndbuf = 1 << 20;
-    setsockopt(socket_fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
+    pthread_mutex_unlock(&transport_mutex);
 }
 
 void nebula_transport_close(void)
 {
-    if (socket_fd >= 0) {
-        close(socket_fd);
-        socket_fd = -1;
+    pthread_mutex_lock(&transport_mutex);
+    int fd = atomic_exchange(&socket_fd, -1);
+    if (fd >= 0) {
+        close(fd);
     }
+    pthread_mutex_unlock(&transport_mutex);
 }
 
 bool nebula_transport_send(const nebula_writer *w)
 {
-    if (socket_fd < 0 || w->overflow) {
+    int fd = atomic_load(&socket_fd);
+    if (fd < 0 || w->overflow) {
         return false;
     }
     ssize_t sent;
     do {
-        sent = sendto(socket_fd, w->buf, w->len, MSG_DONTWAIT,
+        sent = sendto(fd, w->buf, w->len, MSG_DONTWAIT,
                       (const struct sockaddr *)&agent_addr, agent_addr_len);
     } while (sent < 0 && errno == EINTR);
     return sent == (ssize_t)w->len;

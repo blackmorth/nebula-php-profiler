@@ -10,21 +10,25 @@ permissions:
 
 jobs:
   probe:
-    name: nebula.so PHP ${{ matrix.php }} ${{ matrix.arch }}
+    name: nebula.so PHP ${{ matrix.php }} ${{ matrix.variant }} ${{ matrix.arch }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     strategy:
       matrix:
         php: ["8.2", "8.3", "8.4", "8.5"]
         arch: [amd64, arm64]
+        variant: [nts, zts]
     steps:
       - uses: actions/checkout@v4
       - run: |
-          docker build -f probe/Dockerfile --build-arg PHP_VERSION=${{ matrix.php }} --output type=local,dest=out probe
+          image_variant=cli; suffix=""
+          if [ "${{ matrix.variant }}" = zts ]; then image_variant=zts; suffix="-zts"; fi
+          docker build -f probe/Dockerfile --build-arg PHP_VERSION=${{ matrix.php }} --build-arg PHP_VARIANT=$image_variant \
+            --output type=local,dest=out probe
           mkdir -p dist/probe
-          mv out/nebula.so dist/probe/nebula-php${{ matrix.php }}-linux-${{ matrix.arch }}.so
+          mv out/nebula.so dist/probe/nebula-php${{ matrix.php }}$suffix-linux-${{ matrix.arch }}.so
       - uses: actions/upload-artifact@v4
         with:
-          name: probe-${{ matrix.php }}-${{ matrix.arch }}
+          name: probe-${{ matrix.php }}-${{ matrix.variant }}-${{ matrix.arch }}
           path: dist/probe/*.so
 
   agent:

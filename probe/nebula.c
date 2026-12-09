@@ -48,12 +48,22 @@ PHP_INI_BEGIN()
         call_stats, zend_nebula_globals, nebula_globals)
 PHP_INI_END()
 
-static uint32_t request_counter;
-static uint64_t random_state;
-static uint8_t  dgram[NEBULA_DGRAM_MAX];
+/* Per PHP thread, like the request itself (see sampler.c). */
+ZEND_TLS uint32_t request_counter;
+ZEND_TLS uint64_t random_state;
+ZEND_TLS uint8_t  dgram[NEBULA_DGRAM_MAX];
+
+/* Identifies the PHP thread: the process id without ZTS, where the main thread's id is the pid. */
+static uint32_t thread_id(void)
+{
+    return (uint32_t)gettid();
+}
 
 static PHP_GINIT_FUNCTION(nebula)
 {
+#if defined(COMPILE_DL_NEBULA) && defined(ZTS)
+    ZEND_TSRMLS_CACHE_UPDATE();
+#endif
     memset(nebula_globals, 0, sizeof(*nebula_globals));
 }
 
@@ -61,7 +71,7 @@ static PHP_GINIT_FUNCTION(nebula)
 static double next_random(void)
 {
     if (random_state == 0) {
-        random_state = nebula_mono_ns() ^ ((uint64_t)getpid() << 32) ^ 0x9E3779B97F4A7C15ULL;
+        random_state = nebula_mono_ns() ^ ((uint64_t)thread_id() << 32) ^ 0x9E3779B97F4A7C15ULL;
     }
     random_state ^= random_state >> 12;
     random_state ^= random_state << 25;
@@ -75,9 +85,47 @@ static bool flag_set(const char *value)
 }
 
 /* The X-Nebula-Profile header, or NULL; the caller frees it. */
+static bool is_frankenphp(void)
+{
+    return strcmp(sapi_module.name, "frankenphp") == 0;
+}
+
+/*
+ * FrankenPHP's getenv reads the process environment only, and in worker mode $_SERVER is filled after the
+ * request has started: frankenphp_request_headers() gives the headers of the request being served.
+ */
+static char *frankenphp_trigger_header(void)
+{
+    static const char function_name[] = "frankenphp_request_headers";
+    if (!SG(request_info).request_method
+        || !zend_hash_str_exists(CG(function_table), function_name, sizeof(function_name) - 1)) {
+        return NULL;
+    }
+    zval function, headers;
+    ZVAL_STRINGL(&function, function_name, sizeof(function_name) - 1);
+    ZVAL_UNDEF(&headers);
+    char *found = NULL;
+    if (call_user_function(NULL, NULL, &function, &headers, 0, NULL) == SUCCESS && Z_TYPE(headers) == IS_ARRAY) {
+        zend_string *key;
+        zval *value;
+        ZEND_HASH_FOREACH_STR_KEY_VAL(Z_ARRVAL(headers), key, value) {
+            if (key && Z_TYPE_P(value) == IS_STRING && zend_string_equals_literal_ci(key, "X-Nebula-Profile")) {
+                found = estrndup(Z_STRVAL_P(value), Z_STRLEN_P(value));
+                break;
+            }
+        } ZEND_HASH_FOREACH_END();
+    }
+    zval_ptr_dtor(&headers);
+    zval_ptr_dtor(&function);
+    return found;
+}
+
 static char *trigger_header(void)
 {
     static const char name[] = "HTTP_X_NEBULA_PROFILE";
+    if (is_frankenphp()) {
+        return frankenphp_trigger_header();
+    }
     /* PHP-FPM and Apache answer from their request environment, without building $_SERVER. */
     if (sapi_module.getenv) {
         return sapi_getenv((char *)name, sizeof(name) - 1);
@@ -152,7 +200,7 @@ static void send_request_begin(const char *unit_label)
     nebula_writer w;
     nebula_writer_init(&w, dgram, sizeof(dgram), NEBULA_MSG_REQUEST_BEGIN);
     nebula_put_u64(&w, nebula_request.id);
-    nebula_put_u32(&w, (uint32_t)getpid());
+    nebula_put_u32(&w, thread_id());
     nebula_put_u64(&w, nebula_request.interval_ns);
     nebula_put_u64(&w, nebula_wall_ns());
     nebula_put_str(&w, sapi_module.name, strlen(sapi_module.name));
@@ -176,10 +224,46 @@ static void send_request_end(void)
     nebula_transport_send(&w);
 }
 
+/*
+ * FrankenPHP's worker mode serves request after request in one run of the worker script, without RINIT and
+ * RSHUTDOWN in between; around each request it calls the SAPI activate and deactivate hooks, which it names
+ * as the place for extensions to hook (see MODULES_TO_RELOAD in frankenphp.c). In classic mode the same hooks
+ * frame RINIT and RSHUTDOWN, and the unit begun here is simply carried on.
+ */
+static void unit_begin(const char *unit_label);
+static void unit_end(void);
+
+static int (*frankenphp_activate_next)(void);
+static int (*frankenphp_deactivate_next)(void);
+
+static int frankenphp_activate(void)
+{
+    int result = frankenphp_activate_next ? frankenphp_activate_next() : SUCCESS;
+    if (NEBULA_G(enabled)) {
+        unit_end(); /* the worker script's own start, when it was profiled */
+        if (request_wants_profile()) {
+            unit_begin(NULL);
+        }
+    }
+    return result;
+}
+
+static int frankenphp_deactivate(void)
+{
+    unit_end();
+    return frankenphp_deactivate_next ? frankenphp_deactivate_next() : SUCCESS;
+}
+
 static PHP_MINIT_FUNCTION(nebula)
 {
     REGISTER_INI_ENTRIES();
     nebula_sampler_minit();
+    if (is_frankenphp()) {
+        frankenphp_activate_next = sapi_module.activate;
+        frankenphp_deactivate_next = sapi_module.deactivate;
+        sapi_module.activate = frankenphp_activate;
+        sapi_module.deactivate = frankenphp_deactivate;
+    }
     if (NEBULA_G(enabled) && NEBULA_G(call_stats)) {
         nebula_callstats_minit();
     }
@@ -188,6 +272,10 @@ static PHP_MINIT_FUNCTION(nebula)
 
 static PHP_MSHUTDOWN_FUNCTION(nebula)
 {
+    if (is_frankenphp()) {
+        sapi_module.activate = frankenphp_activate_next;
+        sapi_module.deactivate = frankenphp_deactivate_next;
+    }
     nebula_sampler_mshutdown();
     nebula_transport_close();
     UNREGISTER_INI_ENTRIES();
@@ -204,8 +292,8 @@ static void unit_begin(const char *unit_label)
     if (interval_us < 100) {
         interval_us = 100;
     }
-    /* Request ids are unique across the workers of a pool: pid in the high half. */
-    nebula_request.id = ((uint64_t)getpid() << 32) | ++request_counter;
+    /* Request ids are unique across the workers of a pool and the threads of a process: thread id in the high half. */
+    nebula_request.id = ((uint64_t)thread_id() << 32) | ++request_counter;
     nebula_request.interval_ns = (uint64_t)interval_us * 1000;
     nebula_request.samples = 0;
     nebula_request.dropped = 0;
@@ -235,8 +323,11 @@ static void unit_end(void)
 
 static PHP_RINIT_FUNCTION(nebula)
 {
-    nebula_request.active = false;
-    if (request_wants_profile()) {
+#if defined(COMPILE_DL_NEBULA) && defined(ZTS)
+    ZEND_TSRMLS_CACHE_UPDATE();
+#endif
+    /* Already active when FrankenPHP's activate hook, called just before, began it. */
+    if (!nebula_request.active && request_wants_profile()) {
         unit_begin(NULL);
     }
     return SUCCESS;
@@ -316,5 +407,8 @@ zend_module_entry nebula_module_entry = {
 };
 
 #ifdef COMPILE_DL_NEBULA
+# ifdef ZTS
+ZEND_TSRMLS_CACHE_DEFINE()
+# endif
 ZEND_GET_MODULE(nebula)
 #endif

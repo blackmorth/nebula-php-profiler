@@ -24,11 +24,11 @@ typedef struct {
 
 #define MAX_OPEN_CALLS 1024
 
-static HashTable  stats;          /* zend_function pointer -> call_stat */
-static bool       stats_ready;
-static open_call  open_calls[MAX_OPEN_CALLS];
-static int        open_depth;
-static int        skipped_depth;  /* calls past MAX_OPEN_CALLS, ignored */
+ZEND_TLS HashTable  stats;          /* zend_function pointer -> call_stat */
+ZEND_TLS bool       stats_ready;
+ZEND_TLS open_call  open_calls[MAX_OPEN_CALLS];
+ZEND_TLS int        open_depth;
+ZEND_TLS int        skipped_depth;  /* calls past MAX_OPEN_CALLS, ignored */
 
 static void stat_dtor(zval *zv)
 {
@@ -127,7 +127,7 @@ void nebula_callstats_request_start(void)
     skipped_depth = 0;
 }
 
-static uint8_t dgram[NEBULA_DGRAM_MAX];
+ZEND_TLS uint8_t dgram[NEBULA_DGRAM_MAX];
 
 static void start_message(nebula_writer *w, uint64_t request_id)
 {

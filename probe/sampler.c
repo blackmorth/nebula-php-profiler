@@ -1,15 +1,20 @@
 /*
  * Sampling without touching the hot path.
  *
- * A timer thread wakes every interval, counts a tick and raises EG(vm_interrupt). The engine checks that
- * flag at function entries and loop back-edges and then calls zend_interrupt_function, which records the
- * call stack with a weight equal to the ticks elapsed since the previous sample. Time spent inside a
- * blocking internal call (sleep, a database query) is therefore charged, with its full weight, to the PHP
- * function that made the call. When no request is profiled the thread does not exist and PHP runs at full
- * speed: nothing is hooked into function calls.
+ * A timer thread wakes every interval, counts a tick and raises the vm_interrupt flag of the profiled PHP
+ * thread. The engine checks that flag at function entries and loop back-edges and then calls
+ * zend_interrupt_function, which records the call stack with a weight equal to the ticks elapsed since the
+ * previous sample. Time spent inside a blocking internal call (sleep, a database query) is therefore charged,
+ * with its full weight, to the PHP function that made the call. When no request is profiled the thread does
+ * not exist and PHP runs at full speed: nothing is hooked into function calls.
  *
  * The thread also sends a heartbeat every second, so that the agent can tell a request still running (maybe
  * blocked in a long call, when no sample can be taken) from one whose process died without its end message.
+ *
+ * Thread-safe PHP (ZTS: FrankenPHP, Apache worker MPM) runs several requests at once in one process: each PHP
+ * thread has its own request and its own timer, kept in thread-local storage (ZEND_TLS, plain statics in
+ * a non-thread-safe build). The timer thread has no executor globals of its own, so it is handed the address
+ * of its PHP thread's vm_interrupt flag.
  */
 #include "sampler.h"
 #include "stack.h"
@@ -17,23 +22,31 @@
 
 #include "Zend/zend_atomic.h"
 
-#define HEARTBEAT_NS 1000000000ULL
 #include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <time.h>
 
-nebula_request_t nebula_request;
+#define HEARTBEAT_NS 1000000000ULL
+
+ZEND_EXT_TLS nebula_request_t nebula_request;
+
+typedef struct {
+    bool              initialized;  /* mutex and cond made */
+    bool              started;      /* thread running */
+    pthread_t         thread;
+    pthread_mutex_t   mutex;
+    pthread_cond_t    cond;
+    bool              stop_requested;
+    uint64_t          interval_ns;
+    uint64_t          request_id;
+    zend_atomic_bool *vm_interrupt; /* of the profiled PHP thread */
+    atomic_uint       pending_ticks;
+} nebula_timer;
+
+ZEND_TLS nebula_timer timer;
 
 static void (*previous_interrupt_function)(zend_execute_data *execute_data);
-
-static pthread_t       timer_thread;
-static bool            timer_started;
-static pthread_mutex_t timer_mutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t  timer_cond;
-static bool            timer_stop_requested;
-static uint64_t        timer_interval_ns;
-static atomic_uint     pending_ticks;
 
 static uint64_t clock_ns(clockid_t clock)
 {
@@ -62,41 +75,40 @@ static void send_heartbeat(uint64_t request_id)
     nebula_transport_send(&w);
 }
 
+/* Runs on its own thread: touches only the nebula_timer it is given, never thread-local or executor state. */
 static void *timer_main(void *arg)
 {
-    (void)arg;
-    /* Written before the thread was created and not changed while it runs. */
-    uint64_t request_id = nebula_request.id;
+    nebula_timer *t = arg;
     struct timespec next;
     clock_gettime(CLOCK_MONOTONIC, &next);
     uint64_t next_heartbeat_ns = nebula_mono_ns() + HEARTBEAT_NS;
 
-    pthread_mutex_lock(&timer_mutex);
-    while (!timer_stop_requested) {
-        add_ns(&next, timer_interval_ns);
+    pthread_mutex_lock(&t->mutex);
+    while (!t->stop_requested) {
+        add_ns(&next, t->interval_ns);
         int rc = 0;
-        while (!timer_stop_requested && rc != ETIMEDOUT) {
-            rc = pthread_cond_timedwait(&timer_cond, &timer_mutex, &next);
+        while (!t->stop_requested && rc != ETIMEDOUT) {
+            rc = pthread_cond_timedwait(&t->cond, &t->mutex, &next);
         }
-        if (timer_stop_requested) {
+        if (t->stop_requested) {
             break;
         }
-        atomic_fetch_add_explicit(&pending_ticks, 1, memory_order_relaxed);
-        zend_atomic_bool_store_ex(&EG(vm_interrupt), true);
+        atomic_fetch_add_explicit(&t->pending_ticks, 1, memory_order_relaxed);
+        zend_atomic_bool_store_ex(t->vm_interrupt, true);
 
         uint64_t now = nebula_mono_ns();
         if (now >= next_heartbeat_ns) {
-            send_heartbeat(request_id);
+            send_heartbeat(t->request_id);
             next_heartbeat_ns = now + HEARTBEAT_NS;
         }
     }
-    pthread_mutex_unlock(&timer_mutex);
+    pthread_mutex_unlock(&t->mutex);
     return NULL;
 }
 
 static void nebula_interrupt(zend_execute_data *execute_data)
 {
-    unsigned ticks = atomic_exchange_explicit(&pending_ticks, 0, memory_order_relaxed);
+    unsigned ticks = atomic_exchange_explicit(&timer.pending_ticks, 0, memory_order_relaxed);
     if (ticks > 0 && nebula_request.active && execute_data) {
         if (nebula_send_sample(execute_data, ticks)) {
             nebula_request.samples++;
@@ -109,13 +121,15 @@ static void nebula_interrupt(zend_execute_data *execute_data)
     }
 }
 
-static void init_timer_cond(void)
+static void init_timer_sync(void)
 {
     pthread_condattr_t attr;
     pthread_condattr_init(&attr);
     pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
-    pthread_cond_init(&timer_cond, &attr);
+    pthread_cond_init(&timer.cond, &attr);
     pthread_condattr_destroy(&attr);
+    pthread_mutex_init(&timer.mutex, NULL);
+    timer.initialized = true;
 }
 
 /*
@@ -126,17 +140,16 @@ static void init_timer_cond(void)
  */
 static void forget_profile_in_child(void)
 {
-    timer_started = false;
     nebula_request.active = false;
-    pthread_mutex_init(&timer_mutex, NULL);
-    init_timer_cond();
+    if (timer.initialized) {
+        timer.started = false;
+        init_timer_sync();
+    }
 }
 
 void nebula_sampler_minit(void)
 {
     pthread_atfork(NULL, NULL, forget_profile_in_child);
-    init_timer_cond();
-
     previous_interrupt_function = zend_interrupt_function;
     zend_interrupt_function = nebula_interrupt;
 }
@@ -145,29 +158,33 @@ void nebula_sampler_mshutdown(void)
 {
     nebula_sampler_stop();
     zend_interrupt_function = previous_interrupt_function;
-    pthread_cond_destroy(&timer_cond);
 }
 
 void nebula_sampler_start(uint64_t interval_ns)
 {
-    if (timer_started) {
+    if (!timer.initialized) {
+        init_timer_sync();
+    }
+    if (timer.started) {
         return;
     }
-    atomic_store(&pending_ticks, 0);
-    timer_interval_ns = interval_ns;
-    timer_stop_requested = false;
-    timer_started = pthread_create(&timer_thread, NULL, timer_main, NULL) == 0;
+    atomic_store(&timer.pending_ticks, 0);
+    timer.interval_ns = interval_ns;
+    timer.request_id = nebula_request.id;
+    timer.vm_interrupt = &EG(vm_interrupt);
+    timer.stop_requested = false;
+    timer.started = pthread_create(&timer.thread, NULL, timer_main, &timer) == 0;
 }
 
 void nebula_sampler_stop(void)
 {
-    if (!timer_started) {
+    if (!timer.started) {
         return;
     }
-    pthread_mutex_lock(&timer_mutex);
-    timer_stop_requested = true;
-    pthread_cond_signal(&timer_cond);
-    pthread_mutex_unlock(&timer_mutex);
-    pthread_join(timer_thread, NULL);
-    timer_started = false;
+    pthread_mutex_lock(&timer.mutex);
+    timer.stop_requested = true;
+    pthread_cond_signal(&timer.cond);
+    pthread_mutex_unlock(&timer.mutex);
+    pthread_join(timer.thread, NULL);
+    timer.started = false;
 }

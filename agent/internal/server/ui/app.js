@@ -119,7 +119,7 @@ function renderRequests() {
       el('span', { class: 'meta' },
         r.done
           ? `${time} · ${r.status || r.sapi} · CPU ${fmtNs(r.cpu_ns)} · ${fmtBytes(r.peak_memory)} · ${r.samples} samples`
-          : `${time} · ${r.sapi} · pid ${r.pid} · ${r.samples} samples`,
+          : `${time} · ${r.sapi} · thread ${r.pid} · ${r.samples} samples`,
         r.dropped ? ` · ${r.dropped} lost` : '', ' ', err),
     );
     if (state.scope.kind === 'request' && state.scope.id === r.id) li.classList.add('selected');

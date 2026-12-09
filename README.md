@@ -17,7 +17,8 @@ No account, no cloud, no change to your code.
 - **Exact call counts on demand** (`nebula.call_stats=1`), to expose N+1 loops: "`find()` was called 480 times".
 - **Compare** a request with a baseline, function by function.
 - **Export** folded stacks for `flamegraph.pl`, [speedscope](https://www.speedscope.app) and others.
-- PHP 8.2 to 8.5, PHP-FPM, CLI and the built-in server, Linux amd64 and arm64.
+- PHP 8.2 to 8.5: PHP-FPM, CLI and workers, the built-in server, and thread-safe PHP: **FrankenPHP**, in classic
+  and worker mode. Linux amd64 and arm64.
 
 ## How it works
 
@@ -53,12 +54,23 @@ change the ports.
 
 ## Install
 
+On a server, one command installs the agent (deb or rpm package with its systemd service, or the bare
+binary) and the extension for the PHP in your `PATH`, thread-safe or not; every file is checked against the
+release's `SHA256SUMS`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/blackmorth/nebula-php-profiler/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/blackmorth/nebula-php-profiler/main/install.sh | sh -s -- --help
+```
+
+Then reload PHP-FPM, as the script reminds you. The sections below do the same by hand, and for Docker.
+
 ### 1. The agent
 
 Download a package from the [latest release](https://github.com/blackmorth/nebula-php-profiler/releases/latest):
 
 ```sh
-sudo apt install ./nebula-agent_1.1.0_amd64.deb      # or: sudo dnf install ./nebula-agent-1.1.0-1.x86_64.rpm
+sudo apt install ./nebula-agent_1.2.0_amd64.deb      # or: sudo dnf install ./nebula-agent-1.2.0-1.x86_64.rpm
 sudo systemctl enable --now nebula-agent
 ```
 
@@ -82,8 +94,8 @@ volumes:
 
 ### 2. The PHP extension
 
-Releases ship `nebula-php<version>-linux-<arch>.so` for PHP 8.2 to 8.5 (non-thread-safe builds, glibc 2.34 or
-newer: Debian 12, Ubuntu 22.04, RHEL 9 and later):
+Releases ship `nebula-php<version>-linux-<arch>.so` for PHP 8.2 to 8.5, and `nebula-php<version>-zts-linux-<arch>.so`
+for thread-safe PHP (glibc 2.34 or newer: Debian 12, Ubuntu 22.04, RHEL 9 and later):
 
 ```sh
 sudo cp nebula-php8.4-linux-amd64.so "$(php-config --extension-dir)/nebula.so"
@@ -98,13 +110,29 @@ Or build it from source, which also works on Alpine and for any PHP the binaries
 cd probe && phpize && ./configure --enable-nebula && make && sudo make install
 ```
 
-In a Dockerfile based on the official PHP images (BuildKit fetches the sources of a tag):
+In a Dockerfile based on the official PHP or FrankenPHP images (BuildKit fetches the sources of a tag):
 
 ```dockerfile
-ADD https://github.com/blackmorth/nebula-php-profiler.git#v1.1.0:probe /usr/src/nebula
+ADD https://github.com/blackmorth/nebula-php-profiler.git#v1.2.0:probe /usr/src/nebula
 RUN cd /usr/src/nebula && phpize && ./configure --enable-nebula && make -j"$(nproc)" && make install \
     && cp nebula.ini "$PHP_INI_DIR/conf.d/nebula.ini"
 ```
+
+The agent then runs as a second container sharing the socket's directory with PHP, for example
+`ghcr.io/blackmorth/nebula-agent` with a volume on `/run/nebula` in both.
+
+### FrankenPHP
+
+FrankenPHP runs a thread-safe PHP: use the `-zts` build, or build from source in its image as above. Both modes
+are profiled request by request:
+
+- **classic** (`php_server`): like PHP-FPM;
+- **worker** (`php_server { worker … }`): the worker script stays loaded and serves request after request; the
+  extension follows each one through the hooks FrankenPHP calls around them, so every request is its own
+  profile even though PHP never restarts. Concurrent requests on different threads stay apart.
+
+The `X-Nebula-Profile` header is read from FrankenPHP's request headers in both modes. The stacks start at the
+worker's loop (`FrankenPhpWorkerRunner::run` → `frankenphp_handle_request`) and then go down into your code.
 
 ## Profile a request
 
@@ -220,8 +248,8 @@ integers JavaScript represents exactly.
 
 ## Limitations
 
-- Non-thread-safe PHP only (PHP-FPM, CLI, Apache prefork); the build refuses ZTS. FrankenPHP and other
-  threaded servers are not supported.
+- Thread-safe builds are tested with FrankenPHP (classic and worker mode); Apache's worker MPM should work the
+  same way but is not part of the tests.
 - Linux only (Unix datagram sockets, `clock_nanosleep`).
 - Stacks deeper than 128 frames keep the 128 closest to the work, under a `[truncated]` root.
 - Recursion is counted once per stack in inclusive times; call counts (`call_stats`) count every call.
@@ -234,6 +262,7 @@ integers JavaScript represents exactly.
 make test          # Go unit tests
 make lint          # gofmt and go vet
 make integration   # builds the extension and profiles real scripts on PHP 8.2-8.5, CLI and FPM (Docker)
+make integration-frankenphp   # the same with FrankenPHP 8.3-8.5, classic and worker mode
 make bench         # overhead table above
 make probes agent  # release artefacts in dist/
 ```

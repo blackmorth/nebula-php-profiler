@@ -2,6 +2,11 @@
 #define NEBULA_SAMPLER_H
 
 #include "php.h"
+
+/* Thread-safe builds reach their executor globals through this per-file cache (defined in nebula.c). */
+#if defined(ZTS) && defined(COMPILE_DL_NEBULA)
+ZEND_TSRMLS_CACHE_EXTERN()
+#endif
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -16,7 +21,8 @@ typedef struct {
     uint32_t dropped;
 } nebula_request_t;
 
-extern nebula_request_t nebula_request;
+/* The request profiled on this PHP thread (one per process without ZTS). */
+extern ZEND_EXT_TLS nebula_request_t nebula_request;
 
 uint64_t nebula_mono_ns(void);
 uint64_t nebula_cpu_ns(void);

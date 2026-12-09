@@ -97,8 +97,9 @@ bool nebula_is_outermost(zend_execute_data *ex)
     return true;
 }
 
-static uint8_t dgram[NEBULA_DGRAM_MAX];
-static zend_execute_data *frames[NEBULA_MAX_FRAMES];
+/* Per PHP thread: threads of a ZTS build sample at the same time. */
+ZEND_TLS uint8_t dgram[NEBULA_DGRAM_MAX];
+ZEND_TLS zend_execute_data *frames[NEBULA_MAX_FRAMES];
 
 bool nebula_send_sample(zend_execute_data *ex, uint32_t weight)
 {

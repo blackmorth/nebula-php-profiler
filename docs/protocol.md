@@ -19,8 +19,8 @@ terminator). A datagram stays under 65 000 bytes.
 
 | Field | Type | |
 |---|---|---|
-| request id | u64 | pid in the high 32 bits, per-process counter in the low ones |
-| pid | u32 | |
+| request id | u64 | thread id in the high 32 bits, per-thread counter in the low ones |
+| pid | u32 | id of the PHP thread (`gettid()`): the process id without ZTS, where PHP has one thread |
 | interval | u64 | nanoseconds between two timer ticks |
 | start | u64 | wall clock, nanoseconds since the Unix epoch |
 | sapi | string | `fpm-fcgi`, `cli`, `cli-server`… |

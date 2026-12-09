@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.0
+
+- Thread-safe PHP: FrankenPHP in classic and in worker mode, where each request served by the worker script
+  is a profile of its own; concurrent requests on different threads stay apart. Release builds `-zts`.
+- Readable framework profiles: the call tree and flame graph fold the frames libraries chain internally
+  (Group libraries), colour frames by owner (your code, Twig templates, each library, PHP), use short names, and
+  name compiled Twig templates after their file.
+- `install.sh` installs the agent and the right extension for each PHP, checked against `SHA256SUMS`.
+- `-app-namespace` names the application's namespaces (`App` by default).
+- Requests carry the PHP thread id, in the field that held the process id (the same without ZTS).
+
 ## 1.1.0
 
 - Workers and other long-running scripts: `nebula_start($label)` and `nebula_stop()` make one profile per job.

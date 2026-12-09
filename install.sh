@@ -166,11 +166,12 @@ if [ "$probe" = 1 ]; then
         [ -x "$php" ] || die "$php is not an executable"
         info=$("$php" -n -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION, " ", PHP_ZTS, " ", ini_get("extension_dir");')
         phpv=${info%% *}; rest=${info#* }; zts=${rest%% *}; extdir=${rest#* }
-        [ "$zts" = 1 ] && die "$php is thread-safe (ZTS, e.g. FrankenPHP): Nebula supports non-thread-safe PHP only"
         case "$phpv" in 8.2|8.3|8.4|8.5) ;; *) die "$php is PHP $phpv: releases are built for PHP 8.2 to 8.5" ;; esac
 
-        say "Installing the extension for PHP $phpv ($php)"
-        so=$(download "nebula-php$phpv-linux-$arch.so")
+        # Thread-safe PHP (FrankenPHP, Apache worker MPM) loads only a thread-safe build.
+        variant=""; [ "$zts" = 1 ] && variant="-zts"
+        say "Installing the extension for PHP $phpv${variant:+ (thread-safe)} ($php)"
+        so=$(download "nebula-php$phpv$variant-linux-$arch.so")
         as_root install -m 0644 "$so" "$extdir/nebula.so"
         enable_extension "$php" "$phpv"
         if [ "$dry_run" = 0 ] && ! "$php" -m 2>/dev/null | grep -qx nebula; then
