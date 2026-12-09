@@ -6,6 +6,6 @@ PHP_ARG_ENABLE([nebula],
 if test "$PHP_NEBULA" != "no"; then
   AC_SEARCH_LIBS([pthread_create], [pthread])
   PHP_NEW_EXTENSION(nebula,
-    nebula.c protocol.c sampler.c stack.c callstats.c,
+    nebula.c protocol.c sampler.c stack.c callstats.c io.c,
     $ext_shared,, -Wall -Wextra -Wno-unused-parameter)
 fi

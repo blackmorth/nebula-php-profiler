@@ -18,6 +18,11 @@ func TestRoundTrip(t *testing.T) {
 			{Name: "render", Calls: 1, WallNs: 2_000_000, SelfNs: 2_000_000, MaxNs: 2_000_000, Memory: 4096},
 		}},
 		&Heartbeat{RequestID: 9},
+		&Frames{RequestID: 9, Entries: []Frame{{ID: 0, Name: "App\\Controller::list"}, {ID: 1, Name: "{main}"}}},
+		&Events{RequestID: 9, Entries: []Event{
+			{Kind: KindSQL, OffsetNs: 1_000, DurationNs: 250_000, Label: "SELECT * FROM post WHERE id = ?", Frames: []uint32{0, 1}},
+			{Kind: KindHTTP, OffsetNs: 9_000, DurationNs: 40_000_000, Status: 404, Label: "https://example.org/x", Frames: []uint32{}},
+		}},
 	}
 	for _, want := range messages {
 		got, err := Decode(Encode(want))

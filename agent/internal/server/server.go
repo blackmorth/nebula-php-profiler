@@ -2,6 +2,8 @@
 package server
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"io/fs"
@@ -67,6 +69,12 @@ func New(store *profile.Store, version string) http.Handler {
 		}
 	})
 
+	mux.HandleFunc("GET /api/io", func(w http.ResponseWriter, r *http.Request) {
+		if sel, ok := selector(w, r); ok {
+			writeJSON(w, store.IO(sel))
+		}
+	})
+
 	mux.HandleFunc("GET /api/collapsed", func(w http.ResponseWriter, r *http.Request) {
 		if sel, ok := selector(w, r); ok {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -102,6 +110,22 @@ func selector(w http.ResponseWriter, r *http.Request) (profile.Selector, bool) {
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(v)
+}
+
+// RequirePassword protects the interface and the API with HTTP basic authentication, user "nebula", for an
+// agent whose interface is reachable by other people than the developer.
+func RequirePassword(next http.Handler, password string) http.Handler {
+	want := sha256.Sum256([]byte(password))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, pass, ok := r.BasicAuth()
+		got := sha256.Sum256([]byte(pass))
+		if !ok || user != "nebula" || subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+			w.Header().Set("WWW-Authenticate", `Basic realm="Nebula PHP Profiler", charset="UTF-8"`)
+			http.Error(w, "authentication required", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // securityHeaders keeps the interface self-contained: no third-party script, no framing by other sites.

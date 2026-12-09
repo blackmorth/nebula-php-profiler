@@ -8,6 +8,9 @@ function pageAlpha(): void
         $sum += $i % 7;
     }
     usleep(15000);
+    // Two file reads per request: their events must land in this request's profile, and only there.
+    file_get_contents(__FILE__);
+    file_get_contents(__FILE__);
     echo "alpha $sum\n";
 }
 

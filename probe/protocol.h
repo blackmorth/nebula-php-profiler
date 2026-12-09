@@ -22,6 +22,8 @@ enum nebula_msg_type {
     NEBULA_MSG_REQUEST_END   = 3,
     NEBULA_MSG_CALL_STATS    = 4,
     NEBULA_MSG_HEARTBEAT     = 5,
+    NEBULA_MSG_FRAMES        = 6,
+    NEBULA_MSG_EVENTS        = 7,
 };
 
 /* Datagrams stay well under the default Unix datagram limits. */

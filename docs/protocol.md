@@ -77,10 +77,44 @@ process was killed or crashed and the end message will not come.
 |---|---|---|
 | request id | u64 | |
 
+## 6 · frames
+
+Names of the PHP functions that events refer to, sent once per request and function. A frames datagram always
+leaves before the first events datagram that uses its ids.
+
+| Field | Type | |
+|---|---|---|
+| request id | u64 | |
+| entries | repeated until the end of the datagram | |
+| · id | u32 | from 0, per request |
+| · name | string | as in samples |
+
+## 7 · events
+
+Database queries, HTTP calls and file accesses (probe/io.c lists the functions observed), sent in batches while
+the request runs and at its end. Past 10,000 events in a request, the probe only counts them: a last entry of
+kind 0 carries their number in its duration field.
+
+| Field | Type | |
+|---|---|---|
+| request id | u64 | |
+| entries | repeated until the end of the datagram | |
+| · kind | u8 | 1 SQL, 2 HTTP, 3 file; 0 events left out |
+| · offset | u64 | nanoseconds since the start of the request |
+| · duration | u64 | nanoseconds; for a `curl_multi` transfer, from `curl_multi_add_handle` to `curl_multi_remove_handle` |
+| · status | u16 | 1: the call failed (exception, `false`, no HTTP response); else the HTTP status of a curl call; else 0 |
+| · label | string | the SQL, URL or path, at most 4,000 bytes |
+| · frame count | u16 | |
+| · frames | u32 × count | ids of the PHP functions that made the call, innermost first, user code only |
+
+The functions observed also get exact call counts, sent as call stats (type 4) named after the function
+(`PDOStatement::execute`, `curl_exec`...), whatever `nebula.call_stats` says.
+
 ## Compatibility
 
 Changing a message means a new protocol version. The agent refuses other versions and counts those datagrams
 as malformed (`/api/status`), so a mismatched probe and agent show up instead of producing wrong data.
 
 New message types are added without changing the version: an agent skips the types it does not know, so a
-newer probe still works with an older agent. Heartbeats (type 5) came in 1.1.0.
+newer probe still works with an older agent. Heartbeats (type 5) came in 1.1.0, frames and events (types 6 and
+7) in 1.3.0.

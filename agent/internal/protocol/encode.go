@@ -50,6 +50,27 @@ func Encode(msg any) []byte {
 	case *Heartbeat:
 		w.buf[3] = TypeHeartbeat
 		w.u64(m.RequestID)
+	case *Frames:
+		w.buf[3] = TypeFrames
+		w.u64(m.RequestID)
+		for _, f := range m.Entries {
+			w.u32(f.ID)
+			w.str(f.Name)
+		}
+	case *Events:
+		w.buf[3] = TypeEvents
+		w.u64(m.RequestID)
+		for _, e := range m.Entries {
+			w.buf = append(w.buf, e.Kind)
+			w.u64(e.OffsetNs)
+			w.u64(e.DurationNs)
+			w.u16(e.Status)
+			w.str(e.Label)
+			w.u16(uint16(len(e.Frames)))
+			for _, f := range e.Frames {
+				w.u32(f)
+			}
+		}
 	default:
 		panic("protocol.Encode: unsupported message")
 	}

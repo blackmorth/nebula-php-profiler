@@ -15,6 +15,7 @@
   <div class="actions">
     <label class="toggle"><input type="checkbox" id="auto" checked> live</label>
     <button id="refresh" type="button">Refresh</button>
+    <button id="share" type="button" title="Copy a link to what is on screen: the view and the selected request">Copy link</button>
     <a id="export" class="button" href="api/collapsed" download="nebula.folded" title="Folded stacks for flamegraph.pl or speedscope">Export</a>
     <button id="reset" type="button" class="danger">Clear</button>
   </div>
@@ -38,7 +39,9 @@
       <div id="scope" class="scope"></div>
       <nav role="tablist">
         <button role="tab" data-view="flame" aria-selected="true">Flame graph</button>
+        <button role="tab" data-view="graph">Call graph</button>
         <button role="tab" data-view="tree">Call tree</button>
+        <button role="tab" data-view="io">I/O</button>
         <button role="tab" data-view="functions">Functions</button>
         <button role="tab" data-view="endpoints">Endpoints</button>
         <button role="tab" data-view="compare">Compare</button>
@@ -68,10 +71,54 @@
       </table></div>
     </div>
 
+    <div id="view-graph" class="view" hidden>
+      <div class="toolbar">
+        <label>Show calls above <select id="graph-threshold" aria-label="Smallest call shown">
+          <option value="0.005">0.5%</option><option value="0.01">1%</option><option value="0.02" selected>2%</option><option value="0.05">5%</option>
+        </select></label>
+        <button id="graph-fit" type="button">Show all</button>
+        <label class="check" title="Show only the way into and out of each library, not the calls it chains internally"><input class="group-libraries" type="checkbox"> Group libraries</label>
+        <span class="hint">The hot path is in orange. Click a function to follow its callers and callees; drag to move, wheel to zoom.</span>
+      </div>
+      <div id="graph-legend" class="legend"></div>
+      <div class="graph-wrap"><svg id="graph" role="img" aria-label="Call graph"></svg></div>
+    </div>
+
+    <div id="view-io" class="view" hidden>
+      <div class="toolbar">
+        <input id="io-search" type="search" placeholder="Filter statements…" aria-label="Filter statements">
+        <select id="io-kind" aria-label="Kind">
+          <option value="">SQL, HTTP and files</option><option value="sql">SQL</option><option value="http">HTTP</option><option value="file">Files</option>
+        </select>
+        <span class="hint">The same statement with other values is one row. <span class="loop">loop</span> marks a statement run 5 times or more from the same place in one request (N+1).</span>
+      </div>
+      <div id="io-totals" class="io-totals"></div>
+      <div class="table-wrap io-wrap">
+        <table class="sortable" id="io-table">
+          <thead><tr>
+            <th data-key="kind">Kind</th>
+            <th data-key="fingerprint">Statement</th>
+            <th data-key="count" class="num">Runs</th>
+            <th data-key="max_per_request" class="num">Most in a request</th>
+            <th data-key="total_ns" class="num">Total</th>
+            <th data-key="max_ns" class="num">Slowest</th>
+            <th data-key="origin">Called from</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+        <h2 class="io-heading" id="io-timeline-title">Timeline</h2>
+        <p id="io-timeline-hint" class="empty">Select one request to see its queries and calls in order.</p>
+        <table id="io-events">
+          <thead><tr><th class="num">At</th><th class="waterfall">Duration</th><th>Kind</th><th>Statement</th><th class="num">Status</th><th>Called from</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+
     <div id="view-functions" class="view" hidden>
       <div class="toolbar">
         <input id="fn-search" type="search" placeholder="Filter functions…" aria-label="Filter functions">
-        <span class="hint">Self, inclusive and CPU are sampled; calls and per-call times are counted (nebula.call_stats).</span>
+        <span class="hint">Self, inclusive and CPU are sampled. Calls are counted for database, HTTP and file functions, and for every PHP function with nebula.call_stats=1.</span>
       </div>
       <div class="table-wrap"><table class="sortable" id="fn-table">
         <thead><tr>

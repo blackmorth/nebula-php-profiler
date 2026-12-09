@@ -14,7 +14,13 @@ No account, no cloud, no change to your code.
 - **Sees everything that takes time**: loops without calls, blocking internal calls (`usleep`, database
   queries, HTTP calls), deep framework stacks (the 128 frames closest to the work are kept).
 - **Per request, per endpoint, or merged**: pick one request, all requests of `GET /products`, or everything.
-- **Exact call counts on demand** (`nebula.call_stats=1`), to expose N+1 loops: "`find()` was called 480 times".
+- **Every SQL query, HTTP call and file read**, with its text, duration, status and the code that made it.
+  The same query with other values is one row, and a query run in a loop is flagged: the N+1 pattern
+  ("`SELECT … FROM author WHERE id = ?` × 48, from `PostController::list`") shows up at first sight.
+- **A call graph** that merges every path to a function, with the hot path in orange.
+- **Profiles kept on disk** across restarts, and **links** to a request and a view, to share or bookmark.
+- **Exact call counts**: always for the database, HTTP and file functions, for every function on demand
+  (`nebula.call_stats=1`).
 - **Compare** a request with a baseline, function by function.
 - **Export** folded stacks for `flamegraph.pl`, [speedscope](https://www.speedscope.app) and others.
 - PHP 8.2 to 8.5: PHP-FPM, CLI and workers, the built-in server, and thread-safe PHP: **FrankenPHP**, in classic
@@ -70,12 +76,13 @@ Then reload PHP-FPM, as the script reminds you. The sections below do the same b
 Download a package from the [latest release](https://github.com/blackmorth/nebula-php-profiler/releases/latest):
 
 ```sh
-sudo apt install ./nebula-agent_1.2.0_amd64.deb      # or: sudo dnf install ./nebula-agent-1.2.0-1.x86_64.rpm
+sudo apt install ./nebula-agent_1.3.0_amd64.deb      # or: sudo dnf install ./nebula-agent-1.3.0-1.x86_64.rpm
 sudo systemctl enable --now nebula-agent
 ```
 
-The service creates `/run/nebula/nebula.sock` for PHP and serves the interface on `127.0.0.1:8082`. Without a
-package, the static binary `nebula-agent-linux-amd64` runs anywhere: `nebula-agent -h` lists its options.
+The service creates `/run/nebula/nebula.sock` for PHP, serves the interface on `127.0.0.1:8082` and keeps
+the profiles in `/var/lib/nebula`. Without a package, the static binary `nebula-agent-linux-amd64` runs
+anywhere: `nebula-agent -h` lists its options.
 
 With Docker, run the image next to PHP and share the socket directory:
 
@@ -83,13 +90,14 @@ With Docker, run the image next to PHP and share the socket directory:
 services:
   nebula:
     image: ghcr.io/blackmorth/nebula-agent:latest
-    volumes: [nebula-run:/run/nebula]
+    volumes: [nebula-run:/run/nebula, nebula-data:/var/lib/nebula]
     ports: ["127.0.0.1:8082:8082"]
   php:
     # your PHP-FPM image, with nebula.so (below)
     volumes: [nebula-run:/run/nebula]
 volumes:
   nebula-run:
+  nebula-data:   # profiles, kept when the container is replaced
 ```
 
 ### 2. The PHP extension
@@ -113,7 +121,7 @@ cd probe && phpize && ./configure --enable-nebula && make && sudo make install
 In a Dockerfile based on the official PHP or FrankenPHP images (BuildKit fetches the sources of a tag):
 
 ```dockerfile
-ADD https://github.com/blackmorth/nebula-php-profiler.git#v1.2.0:probe /usr/src/nebula
+ADD https://github.com/blackmorth/nebula-php-profiler.git#v1.3.0:probe /usr/src/nebula
 RUN cd /usr/src/nebula && phpize && ./configure --enable-nebula && make -j"$(nproc)" && make install \
     && cp nebula.ini "$PHP_INI_DIR/conf.d/nebula.ini"
 ```
@@ -182,24 +190,39 @@ not carry on its parent's profile.
 | `nebula.trigger_key` | empty | when set, the header must equal it |
 | `nebula.sample_rate` | `0` | share of requests profiled without a trigger, from 0 to 1 |
 | `nebula.call_stats` | `0` | exact call counts per function; costs on every call, see below |
+| `nebula.io_events` | `1` | SQL queries, HTTP calls and file reads of profiled requests, see [Reading the profile](#reading-the-profile) |
 
 | Agent option | Default | Meaning |
 |---|---|---|
 | `-socket` | `/run/nebula/nebula.sock` | socket to create (`NEBULA_SOCKET`) |
 | `-socket-mode` | `0666` | permissions of the socket; PHP workers must be able to write |
 | `-listen` | `127.0.0.1:8082` | interface and API (`NEBULA_LISTEN`) |
-| `-max-requests` | `500` | requests kept in memory, oldest dropped first |
+| `-max-requests` | `500` | requests kept, oldest dropped first (with their files) |
+| `-data-dir` | empty, `/var/lib/nebula` in the package and the image | where finished profiles are saved and reloaded at start (`NEBULA_DATA_DIR`); empty keeps them in memory only |
+| `-app-namespace` | `App` | root namespaces of your code, comma-separated (`NEBULA_APP_NAMESPACE`): never folded, coloured green, named as the origin of queries |
+| `-ui-password` | empty | protects the interface and API (user `nebula`); prefer `NEBULA_UI_PASSWORD`, invisible in `ps` |
 
 ## Reading the profile
 
 ![Functions view](docs/images/functions.png)
 
 - **Flame graph**: wider is slower. Click a frame to zoom, type in the search box to highlight a function.
+- **Call graph**: one box per function, wherever it is called from, and one arrow per caller → callee, as
+  thick as the time it carries. The hot path is in orange; click a box to follow its callers and callees.
+  Recursion (a template rendering a template) shows as arrows going back up.
 - **Call tree**: the same data as an expandable table, opened along the hot path.
+- **I/O**: the SQL queries, HTTP calls (curl, Guzzle, `file_get_contents` on a URL) and file reads. Rows group
+  a statement whatever its values; *loop* marks one run 5 times or more from the same place in one request,
+  *Called from* names the first frame of your code (`-app-namespace`) or template that made it. For one
+  request, the timeline lists them in order, with a waterfall; click one for its call stack.
 - **Functions**: self time (spent in the function itself), inclusive time (with what it called) and CPU time,
   all sampled; with `nebula.call_stats=1`, also the exact number of calls, the time per call and the slowest call.
 - **Endpoints**: requests grouped by method and path, ranked by total time, with p95 and peak memory.
 - **Compare**: per-function difference between a baseline request and the current selection.
+
+The address of the page follows what is on screen (`#io&request=123…`): **Copy link** puts it in the clipboard,
+and with profiles kept on disk the link stays valid after a restart of the agent. Add `&hot` to open the call
+tree along its hot path.
 
 Wall time is sampled: a function shorter than the interval appears only when a tick lands in it, and the
 times are multiples of the interval. CPU time is the CPU used between two samples, charged to the later one.
@@ -212,12 +235,12 @@ the PHP function that made it.
 
 | Configuration | Time | |
 |---|---|---|
-| without the extension | 44.9 ms | |
-| extension loaded, request not profiled | 44.5 ms | no measurable cost |
-| profiled, 1 ms interval | 45.8 ms | +2% |
-| profiled, 10 ms interval | 44.5 ms | within noise |
-| `call_stats=1`, request not profiled | 78.2 ms | +75% on every request |
-| `call_stats=1`, profiled | 203 ms | ×4.5 |
+| without the extension | 44.1 ms | |
+| extension loaded, request not profiled | 44.2 ms | no measurable cost |
+| profiled, 1 ms interval | 45.5 ms | +3% |
+| profiled, 10 ms interval | 44.9 ms | within noise |
+| `call_stats=1`, request not profiled | 78.7 ms | +78% on every request |
+| `call_stats=1`, profiled | 201 ms | ×4.6 |
 
 This benchmark is nothing but function calls, the worst case for `call_stats`; a typical web request spends
 most of its time elsewhere. Still, keep `call_stats` for development or a dedicated FPM pool.
@@ -235,13 +258,17 @@ integers JavaScript represents exactly.
 | `GET /api/profile?requests=id,id` or `?endpoint=GET /path` | merged call tree (no parameter: all requests) |
 | `GET /api/functions?…` | per-function table, same selectors |
 | `GET /api/endpoints` | statistics per endpoint |
+| `GET /api/io?…` | queries, HTTP calls and file accesses: totals, groups, and the events of a single request |
 | `GET /api/collapsed?…` | folded stacks, one `frame;frame value` line per stack (microseconds) |
 | `POST /api/reset` | forgets every request |
 
 ## Security
 
 - The agent listens on `127.0.0.1` only. Reach a remote one through an SSH tunnel:
-  `ssh -L 8082:127.0.0.1:8082 server`. Profiles reveal code paths and URLs: do not expose the port.
+  `ssh -L 8082:127.0.0.1:8082 server`. Profiles reveal code paths, URLs and SQL: do not expose the port
+  without `-ui-password` (and HTTPS in front, since basic authentication sends the password in clear).
+- SQL is recorded as PHP sends it: with prepared statements (Doctrine, PDO placeholders) values stay out of
+  the profile, but a query built by concatenation carries its values. `nebula.io_events=0` turns events off.
 - Set `nebula.trigger_key` in production.
 - Any local user who can write to the socket can send samples to the agent; restrict it with
   `-socket-mode 0660` and a shared group if that matters on your server.

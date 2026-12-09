@@ -31,6 +31,10 @@ func main() {
 	maxRequests := flag.Int("max-requests", 500, "number of profiled requests kept in memory")
 	appNamespaces := flag.String("app-namespace", envOr("NEBULA_APP_NAMESPACE", "App"),
 		"root namespaces of the application, comma-separated: never folded when the call tree groups libraries")
+	dataDir := flag.String("data-dir", envOr("NEBULA_DATA_DIR", ""),
+		"directory where finished profiles are saved and loaded from at start; empty keeps them in memory only")
+	uiPassword := flag.String("ui-password", "", "password of the web interface and API (user nebula), "+
+		"for an interface reachable by others; NEBULA_UI_PASSWORD also sets it, without showing it in ps")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 
@@ -45,6 +49,16 @@ func main() {
 
 	store := profile.NewStore(*maxRequests)
 	store.SetAppNamespaces(strings.Split(*appNamespaces, ","))
+	stopSaving := make(chan struct{})
+	if *dataDir != "" {
+		if err := store.Persist(*dataDir, 2*time.Second, stopSaving); err != nil {
+			log.Fatalf("cannot keep profiles in %s: %v", *dataDir, err)
+		}
+	}
+	password := *uiPassword
+	if password == "" {
+		password = os.Getenv("NEBULA_UI_PASSWORD")
+	}
 	l, err := listener.Listen(*socket, os.FileMode(mode))
 	if err != nil {
 		log.Fatalf("cannot listen on %s: %v", *socket, err)
@@ -60,7 +74,11 @@ func main() {
 		l.Close()
 		log.Fatalf("cannot listen on %s: %v", *listen, err)
 	}
-	srv := &http.Server{Handler: server.New(store, version), ReadHeaderTimeout: 5 * time.Second}
+	handler := server.New(store, version)
+	if password != "" {
+		handler = server.RequirePassword(handler, password)
+	}
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("http: %v", err)
@@ -76,6 +94,10 @@ func main() {
 	defer cancel()
 	srv.Shutdown(shutdown)
 	l.Close()
+	close(stopSaving)
+	if *dataDir != "" {
+		store.SaveFinished() // requests that ended since the last save
+	}
 	log.Print("nebula-agent stopped")
 }
 

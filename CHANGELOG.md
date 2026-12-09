@@ -1,9 +1,21 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
-- Links to what is on screen: the address keeps the view and the selected request
-  (`#tree&request=ID`); adding `&hot` unfolds the call tree along the most expensive path.
+- SQL queries, HTTP calls and file reads (I/O view): each with its text, duration, status and the PHP code
+  that made it, for PDO, mysqli, pgsql, curl (Guzzle included, through `curl_multi`) and `file_get_contents` /
+  `file_put_contents`. The same statement with other values is one row; one run 5 times or more from the same
+  place in a request is flagged as a loop (N+1). A timeline lists the events of a request in order.
+  `nebula.io_events=0` turns them off. Protocol: message types 6 (frames) and 7 (events).
+- Exact call counts for those functions, always, without `nebula.call_stats`. They are wrapped, not observed:
+  requests that are not profiled still run at full speed.
+- Call graph: one box per function and one arrow per caller → callee, the hot path in orange; click a function
+  to follow its callers and callees.
+- Profiles kept on disk (`-data-dir`, `/var/lib/nebula` in the package and the Docker image) and reloaded when
+  the agent starts.
+- Links to what is on screen: the address keeps the view and the selected request (`#io&request=ID`), **Copy
+  link** copies it; adding `&hot` unfolds the call tree along the most expensive path.
+- `-ui-password` (or `NEBULA_UI_PASSWORD`) protects the interface and the API, for an agent others can reach.
 - `install.sh`: PHP 8.5 quotes the paths printed by `php --ini`.
 
 ## 1.2.0

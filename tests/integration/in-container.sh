@@ -22,5 +22,6 @@ php -d extension=/tmp/probe/modules/nebula.so -d nebula.socket_path=/tmp/nebula.
 sleep 0.3
 php /src/tests/integration/check.php
 sh /src/tests/integration/cli-check.sh
+sh /src/tests/integration/io-check.sh
 sh /src/tests/integration/web-check.sh
 sh /src/tests/integration/fpm-check.sh

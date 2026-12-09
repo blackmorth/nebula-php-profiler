@@ -3,7 +3,7 @@
 
 #include "php.h"
 
-#define PHP_NEBULA_VERSION "1.2.0"
+#define PHP_NEBULA_VERSION "1.3.0"
 
 extern zend_module_entry nebula_module_entry;
 #define phpext_nebula_ptr &nebula_module_entry
@@ -16,6 +16,7 @@ ZEND_BEGIN_MODULE_GLOBALS(nebula)
     char      *trigger_key;
     double     sample_rate;
     bool       call_stats;
+    bool       io_events;
 ZEND_END_MODULE_GLOBALS(nebula)
 
 ZEND_EXTERN_MODULE_GLOBALS(nebula)

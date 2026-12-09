@@ -61,7 +61,18 @@ type Request struct {
 	stacks    map[string]*Stack
 	calls     map[string]*protocol.CallStat
 	lastCPUNs uint64
+
+	frames map[uint32]string // frame names the events refer to
+	events []protocol.Event  // queries, HTTP calls and file accesses, in order
+	// EventsDropped counts the events the probe or the agent left out past their limit; they are still counted
+	// in the call counts.
+	EventsDropped uint64
+
+	saved bool // written to the data directory, see Persist
 }
+
+// maxEvents bounds the events kept per request, as the probe does (MAX_EVENTS in probe/io.c).
+const maxEvents = 10000
 
 // SampledWallNs is the wall time covered by the received samples.
 // State tells a finished request from one still running and from one whose process died.
@@ -95,6 +106,7 @@ type Store struct {
 	now       func() time.Time // replaced in tests
 	// appNamespaces are the first namespace segments of the application's own code, never folded.
 	appNamespaces map[string]bool
+	dir           string // where profiles are saved, "" to keep them in memory only
 }
 
 // SetAppNamespaces names the application's root namespaces ("App" by default).
@@ -186,6 +198,23 @@ func (s *Store) Apply(msg any) {
 			c.Memory += e.Memory
 			c.MaxNs = max(c.MaxNs, e.MaxNs)
 		}
+	case *protocol.Frames:
+		r := s.request(m.RequestID)
+		for _, f := range m.Entries {
+			r.frames[f.ID] = f.Name
+		}
+	case *protocol.Events:
+		r := s.request(m.RequestID)
+		for _, e := range m.Entries {
+			switch {
+			case e.Kind == protocol.KindDropped:
+				r.EventsDropped += e.DurationNs
+			case len(r.events) >= maxEvents:
+				r.EventsDropped++
+			default:
+				r.events = append(r.events, e)
+			}
+		}
 	}
 }
 
@@ -200,23 +229,33 @@ func (s *Store) request(id uint64) *Request {
 	now := s.now()
 	if r, ok := s.requests[id]; ok {
 		r.LastSeen = now
+		r.saved = false // saved before this message (taken for interrupted, say): save it again
 		return r
 	}
 	r := &Request{ID: id, IntervalNs: 1_000_000, Start: now, FirstSeen: now, LastSeen: now,
-		stacks: make(map[string]*Stack), calls: make(map[string]*protocol.CallStat)}
+		stacks: make(map[string]*Stack), calls: make(map[string]*protocol.CallStat),
+		frames: make(map[uint32]string)}
 	s.requests[id] = r
 	s.order = append(s.order, id)
+	s.evictOverCapacity()
+	return r
+}
+
+func (s *Store) evictOverCapacity() {
 	for len(s.order) > s.capacity {
 		delete(s.requests, s.order[0])
+		s.forgetFile(s.order[0])
 		s.order = s.order[1:]
 	}
-	return r
 }
 
 // Reset forgets every request.
 func (s *Store) Reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, id := range s.order {
+		s.forgetFile(id)
+	}
 	s.requests = make(map[uint64]*Request)
 	s.order = nil
 }
@@ -297,6 +336,8 @@ type Summary struct {
 	Samples       uint64 `json:"samples"`
 	Dropped       uint64 `json:"dropped"`
 	Functions     int    `json:"functions_counted"`
+	Queries       int    `json:"queries"`    // SQL events
+	HTTPCalls     int    `json:"http_calls"` // HTTP events
 }
 
 func summarize(r *Request, now time.Time) Summary {
@@ -308,8 +349,18 @@ func summarize(r *Request, now time.Time) Summary {
 		ID: FormatID(r.ID), PID: r.PID, SAPI: r.SAPI, Method: r.Method, URI: r.URI, Endpoint: r.Endpoint,
 		Start: r.Start, Done: r.Done, State: r.State(now), ElapsedNs: elapsed, Status: r.Status, WallNs: r.WallNs, CPUNs: r.CPUNs,
 		SampledWallNs: r.SampledWallNs(), PeakMemory: r.PeakMemory, Samples: r.Samples, Dropped: r.Dropped,
-		Functions: len(r.calls),
+		Functions: len(r.calls), Queries: r.countKind(protocol.KindSQL), HTTPCalls: r.countKind(protocol.KindHTTP),
 	}
+}
+
+func (r *Request) countKind(kind uint8) int {
+	n := 0
+	for _, e := range r.events {
+		if e.Kind == kind {
+			n++
+		}
+	}
+	return n
 }
 
 // Requests lists the newest requests first, optionally for one endpoint.

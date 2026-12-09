@@ -17,6 +17,7 @@
 #include "protocol.h"
 #include "sampler.h"
 #include "callstats.h"
+#include "io.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -46,6 +47,8 @@ PHP_INI_BEGIN()
     PHP_INI_ENTRY("nebula.sample_rate", "0", PHP_INI_SYSTEM, OnUpdateSampleRate)
     STD_PHP_INI_BOOLEAN("nebula.call_stats", "0", PHP_INI_SYSTEM, OnUpdateBool,
         call_stats, zend_nebula_globals, nebula_globals)
+    STD_PHP_INI_BOOLEAN("nebula.io_events", "1", PHP_INI_SYSTEM, OnUpdateBool,
+        io_events, zend_nebula_globals, nebula_globals)
 PHP_INI_END()
 
 /* Per PHP thread, like the request itself (see sampler.c). */
@@ -267,6 +270,9 @@ static PHP_MINIT_FUNCTION(nebula)
     if (NEBULA_G(enabled) && NEBULA_G(call_stats)) {
         nebula_callstats_minit();
     }
+    if (NEBULA_G(enabled) && NEBULA_G(io_events)) {
+        nebula_io_minit();
+    }
     return SUCCESS;
 }
 
@@ -275,6 +281,9 @@ static PHP_MSHUTDOWN_FUNCTION(nebula)
     if (is_frankenphp()) {
         sapi_module.activate = frankenphp_activate_next;
         sapi_module.deactivate = frankenphp_deactivate_next;
+    }
+    if (NEBULA_G(enabled) && NEBULA_G(io_events)) {
+        nebula_io_mshutdown();
     }
     nebula_sampler_mshutdown();
     nebula_transport_close();
@@ -305,6 +314,9 @@ static void unit_begin(const char *unit_label)
     if (NEBULA_G(call_stats)) {
         nebula_callstats_request_start();
     }
+    if (NEBULA_G(io_events)) {
+        nebula_io_request_start();
+    }
     nebula_sampler_start(nebula_request.interval_ns);
 }
 
@@ -317,6 +329,9 @@ static void unit_end(void)
     nebula_request.active = false;
     if (NEBULA_G(call_stats)) {
         nebula_callstats_request_end(nebula_request.id);
+    }
+    if (NEBULA_G(io_events)) {
+        nebula_io_request_end(nebula_request.id);
     }
     send_request_end();
 }

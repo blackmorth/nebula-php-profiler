@@ -8,6 +8,7 @@ ext="-d extension=/tmp/probe/modules/nebula.so -d nebula.socket_path=/tmp/nebula
 median() { sort -n | sed -n 4p; }
 run() { label=$1; shift; for i in 1 2 3 4 5 6 7; do "$@" /src/tests/bench/workload.php; done | median | xargs printf "%-58s %8s us\n" "$label"; }
 run "without the extension" php
+run "loaded, request not profiled, io_events=0" php $ext -d nebula.call_stats=0 -d nebula.io_events=0
 run "loaded, request not profiled, call_stats=0" php $ext -d nebula.call_stats=0
 run "loaded, request not profiled, call_stats=1" php $ext -d nebula.call_stats=1
 run "profiled, call_stats=0, 1 ms interval" env NEBULA_PROFILE=1 php $ext -d nebula.call_stats=0

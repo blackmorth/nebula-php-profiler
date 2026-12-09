@@ -6,13 +6,15 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/nebula-agent -socket /run/nebula/nebula.sock -listen 127.0.0.1:8082
+ExecStart=/usr/bin/nebula-agent -socket /run/nebula/nebula.sock -listen 127.0.0.1:8082 -data-dir /var/lib/nebula
 Restart=on-failure
 RestartSec=2
 
 DynamicUser=yes
 RuntimeDirectory=nebula
 RuntimeDirectoryMode=0755
+# Saved profiles, kept across restarts.
+StateDirectory=nebula
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

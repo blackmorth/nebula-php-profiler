@@ -97,3 +97,30 @@ func TestResetRefusesCrossSiteRequests(t *testing.T) {
 		t.Errorf("after reset: %s", body)
 	}
 }
+
+func TestRequirePassword(t *testing.T) {
+	h := RequirePassword(testServer(t), "s3cret")
+	if rec := get(t, h, "/api/status"); rec.Code != http.StatusUnauthorized || rec.Header().Get("WWW-Authenticate") == "" {
+		t.Errorf("without credentials: %d", rec.Code)
+	}
+	for _, c := range []struct {
+		user, pass string
+		want       int
+	}{{"nebula", "wrong", http.StatusUnauthorized}, {"admin", "s3cret", http.StatusUnauthorized}, {"nebula", "s3cret", http.StatusOK}} {
+		req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+		req.SetBasicAuth(c.user, c.pass)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != c.want {
+			t.Errorf("%s:%s: got %d, want %d", c.user, c.pass, rec.Code, c.want)
+		}
+	}
+}
+
+func TestIOEndpoint(t *testing.T) {
+	rec := get(t, testServer(t), "/api/io?requests="+profile.FormatID(bigID))
+	var report profile.IOReport
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &report) != nil || report.Events == nil {
+		t.Errorf("GET /api/io: %d %s", rec.Code, rec.Body.String())
+	}
+}

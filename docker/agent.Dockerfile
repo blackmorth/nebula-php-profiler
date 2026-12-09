@@ -10,4 +10,6 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 FROM gcr.io/distroless/static-debian12
 COPY --from=build /out/nebula-agent /usr/bin/nebula-agent
 # Inside a container the interface must listen on every interface; publish it on 127.0.0.1 only.
+# Profiles are saved in /var/lib/nebula: mount a volume there to keep them when the container is replaced.
+ENV NEBULA_DATA_DIR=/var/lib/nebula
 ENTRYPOINT ["/usr/bin/nebula-agent", "-socket", "/run/nebula/nebula.sock", "-listen", "0.0.0.0:8082"]

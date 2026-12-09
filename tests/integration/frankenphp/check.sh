@@ -44,7 +44,8 @@ for _ in 1 2 3 4 5 6; do
     get http://127.0.0.1:8091/alpha "X-Nebula-Profile: 1" &
     get http://127.0.0.1:8091/beta "X-Nebula-Profile: 1" &
 done
-wait_for_clients() { for _ in $(seq 100); do [ "$(api /api/status | php -r 'echo json_decode(stream_get_contents(STDIN), true)["requests"];')" -ge 12 ] && return; sleep 0.1; done; }
+# Until the 12 profiled requests are over: the endpoint statistics count finished requests only.
+wait_for_clients() { for _ in $(seq 100); do [ "$(api /api/endpoints | php -r 'echo array_sum(array_column(json_decode(stream_get_contents(STDIN), true), "requests"));')" -ge 12 ] && return; sleep 0.1; done; }
 wait_for_clients
 sleep 0.5
 counts=$(api /api/endpoints | php -r '$e = json_decode(stream_get_contents(STDIN), true); $n = array_column($e, "requests", "endpoint"); ksort($n); echo json_encode($n);')
@@ -53,6 +54,8 @@ threads=$(api /api/requests | php -r 'echo count(array_unique(array_column(json_
 expect "worker mode: requests ran on several PHP threads" "$threads" several
 leak=$(api "/api/functions?endpoint=GET%20/beta" | php -r 'echo json_encode(in_array("pageAlpha", array_column(json_decode(stream_get_contents(STDIN), true), "name")));')
 expect "worker mode: a request's profile holds only its own work" "$leak" false
+reads=$(for e in alpha beta; do api "/api/io?endpoint=GET%20/$e" | php -r '$t = array_column(json_decode(stream_get_contents(STDIN), true)["totals"], "count", "kind"); echo $t["file"] ?? 0, " ";'; done)
+expect "worker mode: each request's file reads are in its own profile" "$reads" "12 0 "
 status=$(api "/api/endpoints" | php -r '$r = json_decode(file_get_contents("http://127.0.0.1:8082/api/requests?endpoint=GET%20/beta"), true); echo $r[0]["status"], " ", $r[0]["state"];')
 expect "worker mode: the status and end of each request are recorded" "$status" "201 done"
 kill $server; wait $server 2>/dev/null || true

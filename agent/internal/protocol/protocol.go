@@ -17,7 +17,48 @@ const (
 	TypeRequestEnd   = 3
 	TypeCallStats    = 4
 	TypeHeartbeat    = 5
+	TypeFrames       = 6
+	TypeEvents       = 7
 )
+
+// Event kinds, as in enum io_kind (probe/io.c). Kind 0 is not an event: it reports in DurationNs how many
+// events the probe left out of a request past its limit.
+const (
+	KindDropped = 0
+	KindSQL     = 1
+	KindHTTP    = 2
+	KindFile    = 3
+)
+
+// Frame names a PHP function once per request; events refer to it by id.
+type Frame struct {
+	ID   uint32
+	Name string
+}
+
+// Frames carries frame names of a request; a request may send several.
+type Frames struct {
+	RequestID uint64
+	Entries   []Frame
+}
+
+// Event is one database query, HTTP call or file access made by PHP.
+type Event struct {
+	Kind       uint8
+	OffsetNs   uint64 // since the start of the request
+	DurationNs uint64
+	// Status: 1 when the call failed (exception, false returned, no HTTP response), else the HTTP status of
+	// a call made with curl, else 0.
+	Status uint16
+	Label  string   // SQL, URL or path
+	Frames []uint32 // PHP code that made the call, innermost first
+}
+
+// Events carries part of the events of a request.
+type Events struct {
+	RequestID uint64
+	Entries   []Event
+}
 
 // Heartbeat is sent every second while a request is profiled, even when PHP is blocked in a long call and
 // takes no sample: a request that stops sending anything has lost its process.
@@ -98,6 +139,13 @@ func (r *reader) take(n int) []byte {
 	return out
 }
 
+func (r *reader) u8() uint8 {
+	if b := r.take(1); b != nil {
+		return b[0]
+	}
+	return 0
+}
+
 func (r *reader) u16() uint16 {
 	if b := r.take(2); b != nil {
 		return binary.LittleEndian.Uint16(b)
@@ -166,6 +214,24 @@ func Decode(datagram []byte) (any, error) {
 		msg = c
 	case TypeHeartbeat:
 		msg = &Heartbeat{RequestID: r.u64()}
+	case TypeFrames:
+		f := &Frames{RequestID: r.u64()}
+		for len(r.buf) > 0 && r.err == nil {
+			f.Entries = append(f.Entries, Frame{ID: r.u32(), Name: r.str()})
+		}
+		msg = f
+	case TypeEvents:
+		e := &Events{RequestID: r.u64()}
+		for len(r.buf) > 0 && r.err == nil {
+			ev := Event{Kind: r.u8(), OffsetNs: r.u64(), DurationNs: r.u64(), Status: r.u16(), Label: r.str()}
+			count := int(r.u16())
+			ev.Frames = make([]uint32, 0, count)
+			for i := 0; i < count && r.err == nil; i++ {
+				ev.Frames = append(ev.Frames, r.u32())
+			}
+			e.Entries = append(e.Entries, ev)
+		}
+		msg = e
 	default:
 		return nil, fmt.Errorf("%w %d", ErrUnknownType, datagram[3])
 	}
