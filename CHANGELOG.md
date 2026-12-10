@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Agent: recommendations sum the time of every frame kind in one pass over the stacks (3.1 ms -> 0.57 ms over
+  200 requests).
+
 ## 1.5.0
 
 Performance.
