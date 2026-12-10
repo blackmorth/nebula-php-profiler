@@ -29,6 +29,9 @@ Performance.
   times faster).
 - Agent: samples are recorded about ten times faster with one allocation each; the Functions view,
   recommendations and call trees over many requests take a fraction of the time they did.
+- Agent: frame names are numbered and the views index them by number (Functions view 43 ms -> 9 ms over
+  500 requests), and a sample finds its stack by a hash of its frames: less than half the memory for the same
+  profiles.
 
 ## 1.4.0
 
