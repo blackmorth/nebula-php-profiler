@@ -115,6 +115,9 @@ void nebula_transport_open(const char *socket_path)
         /* Room for bursts of samples while the agent catches up. */
         int sndbuf = 1 << 20;
         setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
+        /* Connected, the kernel resolves the socket's path once rather than for every datagram (about half the
+         * cost of a send). The agent may not be there yet: then the first send connects. */
+        (void)connect(fd, (const struct sockaddr *)&agent_addr, agent_addr_len);
         atomic_store(&socket_fd, fd);
     }
     pthread_mutex_unlock(&transport_mutex);
@@ -137,10 +140,25 @@ bool nebula_transport_send(const nebula_writer *w)
         return false;
     }
     ssize_t sent;
-    do {
-        sent = sendto(fd, w->buf, w->len, MSG_DONTWAIT,
-                      (const struct sockaddr *)&agent_addr, agent_addr_len);
-    } while (sent < 0 && errno == EINTR);
+    bool reconnected = false;
+    for (;;) {
+        sent = send(fd, w->buf, w->len, MSG_DONTWAIT);
+        if (sent >= 0 || errno == EINTR) {
+            if (sent >= 0) {
+                break;
+            }
+            continue;
+        }
+        /* Not connected yet, or the agent restarted and its socket is a new one: connect again, once. */
+        bool lost_peer = errno == ENOTCONN || errno == ECONNREFUSED || errno == EDESTADDRREQ;
+        if (!lost_peer || reconnected) {
+            break;
+        }
+        reconnected = true;
+        if (connect(fd, (const struct sockaddr *)&agent_addr, agent_addr_len) != 0) {
+            break;
+        }
+    }
     return sent == (ssize_t)w->len;
 }
 
