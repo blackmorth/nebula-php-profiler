@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.6.0
+
+What other profilers offer: exports, a differential flame graph, scenarios, your own counters, trends.
 
 - Endpoints: the trend of the latest requests of each endpoint, and its change (newer half against older half,
   red from +20%).
