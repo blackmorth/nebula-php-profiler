@@ -546,8 +546,15 @@ static void call_begin(zend_execute_data *ex, const watch *w)
     pending *p = &open_calls[open_depth++];
     p->ex = ex;
     p->w = w;
-    p->label = label_at_begin(ex, w);
     ZVAL_UNDEF(&p->handle);
+    if (events >= MAX_EVENTS) {
+        /* Past the limit the event is only counted: neither its text nor its frames are needed. */
+        p->label = NULL;
+        p->frame_count = 0;
+        p->start_ns = nebula_mono_ns();
+        return;
+    }
+    p->label = label_at_begin(ex, w);
     if (w->label == LABEL_CURL_HANDLE) {
         zval *handle = first_object_arg(ex, 0);
         if (handle) {
@@ -575,6 +582,16 @@ static void call_end(zend_execute_data *ex, zval *return_value)
     uint64_t elapsed = now - p->start_ns;
     count_call(p->w, elapsed);
 
+    if (events >= MAX_EVENTS) {
+        if (nebula_request.active) {
+            events_dropped++;
+        }
+        for (int i = slot; i < open_depth; i++) {
+            pending_free(&open_calls[i]);
+        }
+        open_depth = slot;
+        return;
+    }
     uint8_t kind = p->w->kind;
     uint16_t status = 0;
     zend_string *label = p->label;
