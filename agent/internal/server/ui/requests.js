@@ -1,0 +1,87 @@
+// The status line, the request list and the scope: one request or all matching ones.
+
+import { $, api, el, fmtBytes, fmtNs, scopeQuery, scopeRequestCount, showError, state } from './core.js';
+import { loadView, writeHash } from './navigation.js';
+import { graph } from './graph.js';
+
+export async function refreshList() {
+  const [status, requests] = await Promise.all([api('api/status'), api('api/requests?limit=500')]);
+  state.appNamespaces = status.app_namespaces;
+  state.requests = requests;
+  // Polled every 2 s: the list (500 rows, and the endpoint menu, open or not) is rebuilt only when it changed.
+  const listSignature = JSON.stringify([{ ...status, uptime_seconds: 0 }, requests, state.scope, state.endpoint]);
+  if (listSignature !== state.listSignature) {
+    state.listSignature = listSignature;
+    const s = $('#status');
+    s.replaceChildren(
+      `${status.requests} request${status.requests === 1 ? '' : 's'} · ${status.samples} samples`,
+      status.dropped ? el('span', { class: 'warn' }, ` · ${status.dropped} lost`) : '',
+      status.malformed ? el('span', { class: 'warn' }, ` · ${status.malformed} malformed`) : '',
+      ` · agent ${status.version}`,
+    );
+    renderEndpointFilter();
+    renderRequests();
+    renderScope();
+    $('#export').href = 'api/collapsed' + (scopeQuery() ? '?' + scopeQuery() : '');
+  }
+
+  const visible = requests.filter((r) => state.scope.kind === 'request' ? r.id === state.scope.id : (!state.endpoint || r.endpoint === state.endpoint));
+  const signature = state.scope.kind + state.scope.id + state.endpoint + visible.map((r) => r.id + ':' + r.samples + ':' + r.state).join(',');
+  if (signature !== state.signature) {
+    state.signature = signature;
+    await loadView();
+  }
+}
+
+function renderEndpointFilter() {
+  const select = $('#endpoint-filter');
+  const endpoints = [...new Set(state.requests.map((r) => r.endpoint))].sort();
+  const current = select.value;
+  select.replaceChildren(el('option', { value: '' }, 'All endpoints'), ...endpoints.map((e) => el('option', { value: e }, e)));
+  select.value = endpoints.includes(current) ? current : '';
+}
+
+function renderRequests() {
+  const list = $('#requests');
+  const rows = state.requests.filter((r) => !state.endpoint || r.endpoint === state.endpoint);
+  $('#no-requests').hidden = state.requests.length > 0;
+  $('#scope-all').classList.toggle('selected', state.scope.kind === 'all');
+  list.replaceChildren(...rows.map((r) => {
+    const time = new Date(r.start).toLocaleTimeString();
+    const err = r.status >= 500 ? el('span', { class: 'badge err' }, r.status) : null;
+    const li = el('li', { title: r.uri, onclick: () => selectScope({ kind: 'request', id: r.id }) },
+      el('span', { class: 'uri' }, r.method ? el('span', { class: 'method' }, r.method) : null, r.uri || '(no uri)'),
+      el('span', { class: 'wall' }, r.done ? fmtNs(r.wall_ns) : el('span', { class: r.state }, `${r.state} ${fmtNs(r.elapsed_ns)}`)),
+      el('span', { class: 'meta' },
+        r.done
+          ? `${time} · ${r.status || r.sapi} · CPU ${fmtNs(r.cpu_ns)} · ${fmtBytes(r.peak_memory)} · ${r.samples} samples`
+          : `${time} · ${r.sapi} · thread ${r.pid} · ${r.samples} samples`,
+        r.dropped ? ` · ${r.dropped} lost` : '', ' ', err),
+    );
+    if (state.scope.kind === 'request' && state.scope.id === r.id) li.classList.add('selected');
+    return li;
+  }));
+}
+
+function renderScope() {
+  const scope = $('#scope');
+  if (state.scope.kind === 'request') {
+    const r = state.requests.find((x) => x.id === state.scope.id);
+    scope.replaceChildren('Request ', el('strong', {}, r ? `${r.method} ${r.uri}` : state.scope.id),
+      !r ? '' : r.done ? ` · ${fmtNs(r.wall_ns)} wall · ${fmtNs(r.cpu_ns)} CPU` : ` · ${r.state} after ${fmtNs(r.elapsed_ns)}`);
+  } else {
+    const n = scopeRequestCount();
+    scope.replaceChildren(el('strong', {}, state.endpoint || 'All endpoints'), ` · ${n} request${n === 1 ? '' : 's'} merged`);
+  }
+}
+
+export function selectScope(scope) {
+  state.scope = scope;
+  state.zoom = null;
+  state.expanded.clear();
+  state.signature = '';
+  graph.placed = false;
+  graph.selected = null;
+  writeHash();
+  refreshList().catch(showError);
+}
