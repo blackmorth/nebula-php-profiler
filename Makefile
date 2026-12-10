@@ -19,9 +19,13 @@ help:
 test:
 	cd agent && go test ./...
 
+# Pinned so that CI and every machine run the same checks.
+STATICCHECK ?= go run honnef.co/go/tools/cmd/staticcheck@v0.6.1
+
 lint:
 	@test -z "$$(gofmt -l agent)" || { gofmt -l agent; echo "run gofmt -w agent"; exit 1; }
 	cd agent && go vet ./...
+	cd agent && $(STATICCHECK) ./...
 
 integration:
 	tests/integration/run.sh $(PHPS)
