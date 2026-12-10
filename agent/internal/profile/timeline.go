@@ -37,7 +37,7 @@ func (s *Store) Timeline(id uint64, groupLibs bool) (Timeline, bool) {
 		if !known {
 			frames := p.Stack.Frames
 			if groupLibs {
-				frames = groupLibraries(frames, s.appNamespaces)
+				frames = s.groupedFrames(p.Stack)
 			}
 			i = len(t.Stacks)
 			index[p.Stack] = i

@@ -12,9 +12,6 @@ import (
 	"github.com/blackmorth/nebula-php-profiler/agent/internal/protocol"
 )
 
-// frameSeparator joins frames into a map key; it cannot appear in a PHP function name.
-const frameSeparator = "\x00"
-
 // The probe sends a heartbeat every second while it profiles a request; past this silence its process is gone
 // (killed, crashed) and the end message will never come.
 const lostAfter = 3 * time.Second
@@ -35,6 +32,12 @@ type Stack struct {
 	// MemBytes is the memory the request gained while this stack ran: the rise in memory usage since the previous
 	// sample, when it rose. What a function frees is not subtracted: the graph says who allocates.
 	MemBytes uint64
+
+	kinds      frameKind // see frameKinds
+	kindsKnown bool
+	// grouped are the frames with the libraries folded, for the namespaces of Store.appVersion grouped is of.
+	grouped      []string
+	groupedOfApp uint64
 }
 
 // TimelinePoint is one sample in the order it was taken, for the timeline view.
@@ -72,7 +75,8 @@ type Request struct {
 	// Superseded: the same process began another request, so this one will not end.
 	Superseded bool
 
-	stacks    map[string]*Stack
+	stacks    map[string]*Stack // by protocol.StackKey of their frames
+	names     map[string]string // frame names of the stacks, one copy each
 	calls     map[string]*protocol.CallStat
 	lastCPUNs uint64
 	// lastMemory is the memory usage at the previous sample; 0 before the first one.
@@ -128,6 +132,7 @@ type Store struct {
 	now       func() time.Time // replaced in tests
 	// appNamespaces are the first namespace segments of the application's own code, never folded.
 	appNamespaces map[string]bool
+	appVersion    uint64 // counts the changes of appNamespaces, see Stack.grouped
 	dir           string // where profiles are saved, "" to keep them in memory only
 }
 
@@ -136,6 +141,7 @@ func (s *Store) SetAppNamespaces(names []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.appNamespaces = map[string]bool{}
+	s.appVersion++
 	for _, n := range names {
 		if n = strings.Trim(strings.TrimSpace(n), "\\"); n != "" {
 			s.appNamespaces[n] = true
@@ -149,7 +155,7 @@ func NewStore(capacity int) *Store {
 		capacity = 1
 	}
 	return &Store{capacity: capacity, requests: make(map[uint64]*Request), started: time.Now(), now: time.Now,
-		appNamespaces: map[string]bool{"App": true}}
+		appNamespaces: map[string]bool{"App": true}, appVersion: 1}
 }
 
 // EndpointOf groups requests by method and path, without the query string. Without a method the label is a
@@ -192,11 +198,15 @@ func (s *Store) Apply(msg any) {
 		s.request(m.RequestID)
 	case *protocol.Sample:
 		r := s.request(m.RequestID)
-		key := strings.Join(m.Frames, frameSeparator)
-		st := r.stacks[key]
+		var st *Stack
+		if m.RawFrames != nil {
+			st = r.stacks[string(m.RawFrames)] // looked up without copying the bytes
+		} else {
+			st = r.stacks[protocol.StackKey(m.Frames)]
+		}
 		if st == nil {
-			st = &Stack{Frames: m.Frames}
-			r.stacks[key] = st
+			st = &Stack{Frames: r.intern(m.FrameNames())}
+			r.stacks[protocol.StackKey(st.Frames)] = st
 		}
 		st.Ticks += uint64(m.Weight)
 		st.Samples++
@@ -266,6 +276,21 @@ func (s *Store) Malformed() {
 	s.mu.Lock()
 	s.malformed++
 	s.mu.Unlock()
+}
+
+// intern makes the frames of a new stack share the names already held by the request's other stacks.
+func (r *Request) intern(frames []string) []string {
+	if r.names == nil {
+		r.names = make(map[string]string)
+	}
+	for i, f := range frames {
+		if known, ok := r.names[f]; ok {
+			frames[i] = known
+		} else {
+			r.names[f] = f
+		}
+	}
+	return frames
 }
 
 func (s *Store) request(id uint64) *Request {

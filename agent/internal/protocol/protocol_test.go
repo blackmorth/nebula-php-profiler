@@ -30,6 +30,12 @@ func TestRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatalf("decode %T: %v", want, err)
 		}
+		if s, ok := got.(*Sample); ok {
+			if StackKey(s.FrameNames()) != string(s.RawFrames) {
+				t.Errorf("StackKey differs from the raw frames")
+			}
+			s.Frames, s.RawFrames = s.FrameNames(), nil
+		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("round trip %T:\n got %+v\nwant %+v", want, got, want)
 		}

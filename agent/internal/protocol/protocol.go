@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // Version is the protocol version this agent understands.
@@ -101,7 +102,35 @@ type Sample struct {
 	Weight    uint32
 	CPUNs     uint64 // CPU time of the request so far
 	Memory    uint64
-	Frames    []string // root first
+	Frames    []string // root first; nil after Decode, see RawFrames
+	// RawFrames are the frames as they came, each a u16 length and the name, root first: the same stack always
+	// gives the same bytes, so the agent looks a stack up by them and decodes the names of new stacks only.
+	RawFrames []byte
+}
+
+// FrameNames decodes the frames of the sample.
+func (s *Sample) FrameNames() []string {
+	if s.RawFrames == nil {
+		return s.Frames
+	}
+	var names []string
+	for raw := s.RawFrames; len(raw) >= 2; {
+		n := int(binary.LittleEndian.Uint16(raw))
+		names = append(names, string(raw[2:2+n]))
+		raw = raw[2+n:]
+	}
+	return names
+}
+
+// StackKey encodes frames as RawFrames does.
+func StackKey(frames []string) string {
+	var b strings.Builder
+	for _, f := range frames {
+		b.WriteByte(byte(len(f)))
+		b.WriteByte(byte(len(f) >> 8))
+		b.WriteString(f)
+	}
+	return b.String()
 }
 
 // RequestEnd closes a request with its totals.
@@ -211,9 +240,12 @@ func Decode(datagram []byte) (any, error) {
 	case TypeSample:
 		s := &Sample{RequestID: r.u64(), OffsetNs: r.u64(), Weight: r.u32(), CPUNs: r.u64(), Memory: r.u64()}
 		count := int(r.u16())
-		s.Frames = make([]string, 0, count)
+		start := r.buf
 		for i := 0; i < count && r.err == nil; i++ {
-			s.Frames = append(s.Frames, r.str())
+			r.take(int(r.u16()))
+		}
+		if r.err == nil {
+			s.RawFrames = start[:len(start)-len(r.buf)]
 		}
 		msg = s
 	case TypeRequestEnd:

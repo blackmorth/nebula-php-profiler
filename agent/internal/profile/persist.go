@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/blackmorth/nebula-php-profiler/agent/internal/protocol"
@@ -92,7 +91,7 @@ func fromSaved(s *savedRequest) *Request {
 		saved: true, begun: true,
 	}
 	for _, st := range s.Stacks {
-		r.stacks[strings.Join(st.Frames, frameSeparator)] = st
+		r.stacks[protocol.StackKey(st.Frames)] = st
 	}
 	for _, p := range s.Timeline {
 		if p[2] < uint64(len(s.Stacks)) {

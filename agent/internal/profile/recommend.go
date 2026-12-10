@@ -63,16 +63,13 @@ func (s *Store) Recommendations(sel Selector) []Recommendation {
 		}
 		return float64(ns) / float64(sampled)
 	}
-	// timeIn sums the sampled time of the stacks that contain a frame matching match (once per stack).
-	timeIn := func(match func(frame string) bool) uint64 {
+	// timeIn sums the sampled time of the stacks that contain a frame of the given kind (once per stack).
+	timeIn := func(kind frameKind) uint64 {
 		var total uint64
 		for _, r := range requests {
 			for _, st := range r.stacks {
-				for _, f := range st.Frames {
-					if match(f) {
-						total += st.Ticks * r.IntervalNs
-						break
-					}
+				if st.frameKinds()&kind != 0 {
+					total += st.Ticks * r.IntervalNs
 				}
 			}
 		}
@@ -110,9 +107,7 @@ func (s *Store) Recommendations(sel Selector) []Recommendation {
 			strings.Contains(f, "\\Stopwatch\\") || strings.Contains(f, "Profiler\\Profiler::") ||
 			strings.Contains(f, "DebugClassLoader")
 	}
-	debugSeen := timeIn(func(f string) bool {
-		return strings.Contains(f, "\\Debug\\Traceable") || strings.Contains(f, "DebugClassLoader")
-	})
+	debugSeen := timeIn(frameSymfonyDebug)
 	if debugSeen > 0 {
 		debug := leafTimeIn(requests, isDebugFrame)
 		sev := "medium"
@@ -130,12 +125,8 @@ func (s *Store) Recommendations(sel Selector) []Recommendation {
 	}
 
 	// Files checked for changes on every page: AssetMapper, the config cache.
-	assets := timeIn(func(f string) bool {
-		return strings.Contains(f, "AssetMapper") || strings.Contains(f, "ImportMap") || strings.Contains(f, "DirectoryResource::getMTimes")
-	})
-	fresh := timeIn(func(f string) bool {
-		return strings.HasPrefix(f, "Symfony\\Component\\Config\\Resource\\") && strings.HasSuffix(f, "::isFresh")
-	})
+	assets := timeIn(frameAssetMapper)
+	fresh := timeIn(frameConfigFresh)
 	if assets > 0 && share(assets) >= 0.05 {
 		add(Recommendation{ID: "asset-mapper", Severity: severityFor(share(assets), 0.25), Title: "AssetMapper checks the assets on every page",
 			Detail:   "Building the import map and checking each asset file for changes takes " + pct(share(assets)) + " of the time (" + ms(perRequest(assets)) + " per request).",
@@ -148,7 +139,7 @@ func (s *Store) Recommendations(sel Selector) []Recommendation {
 	}
 
 	// Composer looking up class files.
-	autoload := timeIn(func(f string) bool { return strings.HasPrefix(f, "Composer\\Autoload\\ClassLoader::findFile") })
+	autoload := timeIn(frameAutoload)
 	if autoload > 0 && share(autoload) >= 0.03 {
 		add(Recommendation{ID: "composer-autoload", Severity: severityFor(share(autoload), 0.10), Title: "The Composer autoloader searches for class files",
 			Detail: "Finding the file of each class on disk takes " + pct(share(autoload)) + " of the time (" + ms(perRequest(autoload)) + " per request).",
@@ -195,13 +186,7 @@ func (s *Store) Recommendations(sel Selector) []Recommendation {
 			Detail: "file_get_contents and file_put_contents calls; each one goes to the disk unless the result is cached.",
 			Fix:    "Read the files once and keep the result (in a cache pool or OPcache-backed PHP arrays)."})
 	}
-	stat := timeIn(func(f string) bool {
-		switch f {
-		case "file_exists", "is_file", "is_dir", "filemtime", "stat", "realpath", "is_readable", "glob", "scandir":
-			return true
-		}
-		return false
-	})
+	stat := timeIn(frameFileCheck)
 	if stat > 0 && share(stat) >= 0.05 {
 		add(Recommendation{ID: "file-checks", Severity: severityFor(share(stat), 0.15), Title: "Many file system checks",
 			Detail: "file_exists, is_file, filemtime and the like take " + pct(share(stat)) + " of the time (" + ms(perRequest(stat)) + " per request).",
@@ -226,6 +211,49 @@ func (s *Store) Recommendations(sel Selector) []Recommendation {
 		return out[i].ImpactNs > out[j].ImpactNs
 	})
 	return out
+}
+
+// frameKind marks the frames some recommendations look for, one bit each.
+type frameKind uint8
+
+const (
+	frameSymfonyDebug frameKind = 1 << iota // services that exist in debug mode only
+	frameAssetMapper                        // building the import map, checking the assets
+	frameConfigFresh                        // checking the files behind the config cache
+	frameAutoload                           // Composer looking for a class file
+	frameFileCheck                          // stat-like calls
+)
+
+func kindsOf(f string) frameKind {
+	var k frameKind
+	if strings.Contains(f, "\\Debug\\Traceable") || strings.Contains(f, "DebugClassLoader") {
+		k |= frameSymfonyDebug
+	}
+	if strings.Contains(f, "AssetMapper") || strings.Contains(f, "ImportMap") || strings.Contains(f, "DirectoryResource::getMTimes") {
+		k |= frameAssetMapper
+	}
+	if strings.HasPrefix(f, "Symfony\\Component\\Config\\Resource\\") && strings.HasSuffix(f, "::isFresh") {
+		k |= frameConfigFresh
+	}
+	if strings.HasPrefix(f, "Composer\\Autoload\\ClassLoader::findFile") {
+		k |= frameAutoload
+	}
+	switch f {
+	case "file_exists", "is_file", "is_dir", "filemtime", "stat", "realpath", "is_readable", "glob", "scandir":
+		k |= frameFileCheck
+	}
+	return k
+}
+
+// frameKinds are the kinds of all the frames of the stack, worked out once: its frames never change.
+func (st *Stack) frameKinds() frameKind {
+	if !st.kindsKnown {
+		for _, f := range st.Frames {
+			st.kinds |= kindsOf(f)
+		}
+		st.kindsKnown = true
+	}
+	return st.kinds
 }
 
 // leafTimeIn sums the sampled time of the stacks whose innermost frames match: the time spent in that code

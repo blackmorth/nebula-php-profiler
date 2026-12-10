@@ -31,16 +31,32 @@ type Node struct {
 	index map[string]*Node
 }
 
+// Past this many children a node indexes them by name; below, comparing names one by one is faster.
+const nodeIndexFrom = 16
+
 func (n *Node) child(name string) *Node {
-	if c, ok := n.index[name]; ok {
-		return c
-	}
-	if n.index == nil {
-		n.index = map[string]*Node{}
+	if n.index != nil {
+		if c, ok := n.index[name]; ok {
+			return c
+		}
+	} else {
+		for _, c := range n.Children {
+			if c.Name == name {
+				return c
+			}
+		}
 	}
 	c := &Node{Name: name}
-	n.index[name] = c
 	n.Children = append(n.Children, c)
+	switch {
+	case n.index != nil:
+		n.index[name] = c
+	case len(n.Children) > nodeIndexFrom:
+		n.index = make(map[string]*Node, 2*len(n.Children))
+		for _, other := range n.Children {
+			n.index[other.Name] = other
+		}
+	}
 	return c
 }
 
@@ -83,7 +99,7 @@ func (s *Store) Profile(sel Selector) Profile {
 			root.MemBytes += st.MemBytes
 			frames := st.Frames
 			if sel.GroupLibraries {
-				frames = groupLibraries(frames, s.appNamespaces)
+				frames = s.groupedFrames(st)
 			}
 			node := root
 			for _, frame := range frames {
@@ -124,31 +140,35 @@ type Function struct {
 func (s *Store) Functions(sel Selector) []Function {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	byName := map[string]*Function{}
-	get := func(name string) *Function {
+	type entry struct {
+		Function
+		lastStack int // the stack that last added to InclusiveNs
+	}
+	byName := map[string]*entry{}
+	get := func(name string) *entry {
 		f := byName[name]
 		if f == nil {
-			f = &Function{Name: name}
+			f = &entry{Function: Function{Name: name}}
 			byName[name] = f
 		}
 		return f
 	}
+	stackNo := 0
 	for _, r := range s.selected(sel) {
 		for _, st := range r.stacks {
 			if len(st.Frames) == 0 {
 				continue
 			}
+			stackNo++
 			wall := st.Ticks * r.IntervalNs
 			leaf := get(st.Frames[len(st.Frames)-1])
 			leaf.SelfNs += wall
 			leaf.SelfCPUNs += st.CPUNs
 			leaf.SelfMemBytes += st.MemBytes
 			// A recursive function appears several times in a stack but spends the time once.
-			seen := map[string]bool{}
 			for _, frame := range st.Frames {
-				if !seen[frame] {
-					seen[frame] = true
-					f := get(frame)
+				if f := get(frame); f.lastStack != stackNo {
+					f.lastStack = stackNo
 					f.InclusiveNs += wall
 					f.InclusiveMemBytes += st.MemBytes
 				}
@@ -165,7 +185,7 @@ func (s *Store) Functions(sel Selector) []Function {
 	}
 	out := make([]Function, 0, len(byName))
 	for _, f := range byName {
-		out = append(out, *f)
+		out = append(out, f.Function)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
@@ -227,6 +247,16 @@ func libraryOf(frame string) string {
 		}
 	}
 	return ""
+}
+
+// groupedFrames are the frames of st through groupLibraries, worked out once per stack and set of application
+// namespaces.
+func (s *Store) groupedFrames(st *Stack) []string {
+	if st.groupedOfApp != s.appVersion {
+		st.grouped = groupLibraries(st.Frames, s.appNamespaces)
+		st.groupedOfApp = s.appVersion
+	}
+	return st.grouped
 }
 
 // groupLibraries replaces each run of three or more consecutive library frames (namespaced code outside the
