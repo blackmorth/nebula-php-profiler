@@ -22,11 +22,12 @@ jobs:
       - run: make agent
 
   probe:
-    name: Probe (C), static analysis
+    name: Probe (C), static analysis and unit tests
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - run: make probe-lint
+      - run: make probe-test
 
   integration:
     name: PHP ${{ matrix.php }} on ${{ matrix.runner }}

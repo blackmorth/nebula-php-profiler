@@ -342,6 +342,7 @@ integers JavaScript represents exactly.
 make test          # Go unit tests
 make lint          # gofmt, go vet and staticcheck
 make probe-lint    # cppcheck on the extension (Docker)
+make probe-test    # unit tests of the extension's C (protocol, watch table), with sanitizers
 make integration   # builds the extension (no warning allowed, GCC's analyzer on) and profiles real scripts
                    # on PHP 8.2-8.5, CLI and FPM (Docker)
 make integration-frankenphp   # the same with FrankenPHP 8.3-8.5, classic and worker mode

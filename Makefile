@@ -3,12 +3,13 @@ VERSION  ?= dev
 PHP      ?= 8.4
 PHPS     ?= 8.2 8.3 8.4 8.5
 
-.PHONY: help test lint probe-lint integration integration-frankenphp bench agent probe probes demo demo-down clean
+.PHONY: help test lint probe-lint probe-test integration integration-frankenphp bench agent probe probes demo demo-down clean
 
 help:
 	@echo "make test          Go unit tests"
 	@echo "make lint          gofmt, go vet and staticcheck"
 	@echo "make probe-lint    cppcheck on the probe (Docker)"
+	@echo "make probe-test    unit tests of the probe's C, with sanitizers (Docker)"
 	@echo "make integration   end-to-end tests against PHP $(PHPS) (Docker)"
 	@echo "make integration-frankenphp  end-to-end tests with FrankenPHP, classic and worker mode (Docker)"
 	@echo "make bench         overhead of the probe on PHP $(PHP) (Docker)"
@@ -27,6 +28,17 @@ lint:
 	@test -z "$$(gofmt -l agent)" || { gofmt -l agent; echo "run gofmt -w agent"; exit 1; }
 	cd agent && go vet ./...
 	cd agent && $(STATICCHECK) ./...
+
+# Unit tests of the probe's C under AddressSanitizer and UBSan: the protocol natively, the watch table against
+# PHP's headers (Docker).
+CC ?= cc
+probe-test:
+	mkdir -p dist/test
+	$(CC) -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+		-o dist/test/protocol_test tests/probe-unit/protocol_test.c probe/protocol.c
+	dist/test/protocol_test
+	tests/probe-unit/run-php.sh 8.2
+	tests/probe-unit/run-php.sh 8.5
 
 # cppcheck on the probe's C (Docker). The probe's build itself runs GCC's analyzer, in the integration tests.
 probe-lint:
