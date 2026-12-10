@@ -10,7 +10,7 @@ ZEND_TSRMLS_CACHE_EXTERN()
 #include <stdbool.h>
 #include <stdint.h>
 
-/* State of the profiled request. One per process: the probe supports non-thread-safe PHP only. */
+/* State of the profiled request, one per PHP thread (see sampler.c). */
 typedef struct {
     bool     active;
     uint64_t id;
