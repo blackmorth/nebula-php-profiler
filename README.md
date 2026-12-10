@@ -149,6 +149,7 @@ worker's loop (`FrankenPhpWorkerRunner::run` → `frankenphp_handle_request`) an
 | `X-Nebula-Profile: 1` header | one web request, from curl, the browser dev tools, Postman… |
 | `nebula_profile=1` cookie | every request of a site from your browser: the **Browser** button of the interface gives a bookmark that sets and clears it |
 | `nebula curl URL` | one request from a terminal or a CI job, with a summary and budgets, see [Performance budgets in CI](#performance-budgets-in-ci) |
+| `nebula run FILE` | the requests of a `.http` scenario in order (a login, then the pages behind it), see [Scenarios](#scenarios) |
 | `NEBULA_PROFILE=1` environment variable | CLI scripts, workers, or a whole FPM pool (`env[NEBULA_PROFILE] = 1`) |
 | `nebula.sample_rate=0.01` | continuous profiling of 1 request in 100, no header needed |
 
@@ -234,6 +235,38 @@ method, body and headers; `--json` prints the measures for other tools.
 | `-data-dir` | empty, `/var/lib/nebula` in the package and the image | where finished profiles are saved and reloaded at start (`NEBULA_DATA_DIR`); empty keeps them in memory only |
 | `-app-namespace` | `App` | root namespaces of your code, comma-separated (`NEBULA_APP_NAMESPACE`): never folded, coloured green, named as the origin of queries |
 | `-ui-password` | empty | protects the interface and API (user `nebula`); prefer `NEBULA_UI_PASSWORD`, invisible in `ps` |
+
+### Scenarios
+
+`nebula run` sends the requests of a `.http` file in order, the format of the REST Client of VS Code and of
+JetBrains' HTTP client, keeping the cookies between them: a login, then the pages behind it. Each request is
+profiled and checked against the budgets of `--assert`; `-n 5` runs the whole scenario five times and keeps the
+median of each request. Redirects are not followed: a request is one step, the file says where to go next.
+
+```http
+@base = https://staging.example.org
+
+### Login page
+# @capture token name="_csrf_token" value="([^"]+)"
+# @noprofile
+GET {{base}}/login
+
+### Log in
+POST {{base}}/login
+Content-Type: application/x-www-form-urlencoded
+
+_username=demo&_password={{$processEnv DEMO_PASSWORD}}&_csrf_token={{token}}
+
+### Dashboard
+GET {{base}}/dashboard
+```
+
+```sh
+nebula run --assert .nebula.yaml --var base=http://127.0.0.1:8000 -n 3 login.http
+```
+
+`# @capture NAME REGEXP` keeps the first group of the pattern, found in the response, as `{{NAME}}`;
+`# @noprofile` sends a request without profiling it. The other tools ignore both comments.
 
 ## Reading the profile
 

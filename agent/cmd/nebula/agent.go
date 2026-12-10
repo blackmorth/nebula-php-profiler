@@ -16,38 +16,74 @@ import (
 	"github.com/blackmorth/nebula-php-profiler/agent/internal/profile"
 )
 
-// sendProfiled sends the request with the trigger header and returns the id of its profile.
-func sendProfiled(c *http.Client, method, target, body, key string, extra headers) (string, int, error) {
-	var reader io.Reader
-	if body != "" {
-		reader = strings.NewReader(body)
-	}
-	req, err := http.NewRequest(method, target, reader)
-	if err != nil {
-		return "", 0, err
-	}
-	req.Header.Set("X-Nebula-Profile", key)
-	req.Header.Set("User-Agent", "nebula/"+version)
-	for _, h := range extra {
+// outgoing is one request to the profiled site.
+type outgoing struct {
+	method, url, body string
+	headers           []header
+}
+
+type header struct{ name, value string }
+
+// parseHeaders reads the "Name: value" options of -H.
+func parseHeaders(raw []string) ([]header, error) {
+	var out []header
+	for _, h := range raw {
 		name, value, ok := strings.Cut(h, ":")
 		if !ok {
-			return "", 0, fmt.Errorf("header %q: expected \"Name: value\"", h)
+			return nil, fmt.Errorf("header %q: expected \"Name: value\"", h)
 		}
-		req.Header.Set(strings.TrimSpace(name), strings.TrimSpace(value))
+		out = append(out, header{strings.TrimSpace(name), strings.TrimSpace(value)})
+	}
+	return out, nil
+}
+
+// answer is what the site replied: the status, the body when asked for, and the id of the profile when the
+// request was profiled.
+type answer struct {
+	status    int
+	body      []byte
+	profileID string
+}
+
+// send sends the request, with the trigger header when key is not empty, and reads the answer.
+func send(c *http.Client, o outgoing, key string, keepBody bool) (answer, error) {
+	var reader io.Reader
+	if o.body != "" {
+		reader = strings.NewReader(o.body)
+	}
+	req, err := http.NewRequest(o.method, o.url, reader)
+	if err != nil {
+		return answer{}, err
+	}
+	if key != "" {
+		req.Header.Set("X-Nebula-Profile", key)
+	}
+	req.Header.Set("User-Agent", "nebula/"+version)
+	for _, h := range o.headers {
+		req.Header.Set(h.name, h.value)
 	}
 	res, err := c.Do(req)
 	if err != nil {
-		return "", 0, err
+		return answer{}, err
 	}
-	io.Copy(io.Discard, res.Body)
-	res.Body.Close()
-	id := res.Header.Get("X-Nebula-Request")
-	if id == "" {
-		return "", res.StatusCode, errors.New("the response has no X-Nebula-Request header: the request was not profiled. " +
-			"Is the extension loaded, and does --key match nebula.trigger_key?")
+	defer res.Body.Close()
+	a := answer{status: res.StatusCode, profileID: res.Header.Get("X-Nebula-Request")}
+	if keepBody {
+		a.body, err = io.ReadAll(io.LimitReader(res.Body, 32<<20))
+	} else {
+		_, err = io.Copy(io.Discard, res.Body)
 	}
-	return id, res.StatusCode, nil
+	if err != nil {
+		return a, err
+	}
+	if key != "" && a.profileID == "" {
+		return a, errNotProfiled
+	}
+	return a, nil
 }
+
+var errNotProfiled = errors.New("the response has no X-Nebula-Request header: the request was not profiled. " +
+	"Is the extension loaded, and does --key match nebula.trigger_key?")
 
 type client struct {
 	agent    string

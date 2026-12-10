@@ -1,8 +1,9 @@
-// nebula profiles a URL from the command line and checks it against performance budgets, for a terminal or a
-// CI job:
+// nebula profiles a URL, or a scenario of several requests, from the command line and checks it against
+// performance budgets, for a terminal or a CI job:
 //
 //	nebula curl https://staging.example.org/products
 //	nebula curl --assert .nebula.yaml https://staging.example.org/products   # exit status 1 when over budget
+//	nebula run --assert .nebula.yaml checkout.http                           # login, cart, payment...
 //
 // The request carries the trigger header; the PHP extension answers with the id of its profile
 // (X-Nebula-Request), which the agent's API then serves.
@@ -22,86 +23,127 @@ import (
 
 var version = "dev"
 
-const usage = `Usage: nebula curl [options] URL
+const usage = `Usage:
+  nebula curl [options] URL     profile one request
+  nebula run [options] FILE     profile the requests of a scenario (.http file), in order
 
-Sends a profiled request to URL, waits for its profile in the agent and prints a summary: time, SQL queries,
-HTTP calls, loops, slowest functions, recommendations. With --assert, checks the budgets of a .nebula.yaml file
-and exits with status 1 when one is exceeded.
+curl sends a profiled request to URL, waits for its profile in the agent and prints a summary: time, SQL
+queries, HTTP calls, loops, slowest functions, recommendations.
+
+run sends the requests of a .http file (the format of the REST Client of VS Code and of JetBrains), keeping the
+cookies between them, and prints a line per request. "# @capture NAME REGEXP" above a request keeps a value of
+its response (a CSRF token) as {{NAME}}; "# @noprofile" sends a request without profiling it.
+
+With --assert, both check the budgets of a .nebula.yaml file and exit with status 1 when one is exceeded.
 
 Options:
 `
 
-type headers []string
+type repeated []string
 
-func (h *headers) String() string     { return strings.Join(*h, ", ") }
-func (h *headers) Set(v string) error { *h = append(*h, v); return nil }
+func (h *repeated) String() string     { return strings.Join(*h, ", ") }
+func (h *repeated) Set(v string) error { *h = append(*h, v); return nil }
+
+// common are the options of both commands.
+type common struct {
+	agent, key, budget string
+	runs               int
+	asJSON             bool
+	timeout            time.Duration
+}
+
+func (c *common) register(fs *flag.FlagSet) {
+	fs.StringVar(&c.agent, "agent", envOr("NEBULA_AGENT", "http://127.0.0.1:8082"), "address of the agent's interface (NEBULA_AGENT)")
+	fs.StringVar(&c.key, "key", envOr("NEBULA_TRIGGER_KEY", "1"), "value of the X-Nebula-Profile header: nebula.trigger_key when set (NEBULA_TRIGGER_KEY)")
+	fs.StringVar(&c.budget, "assert", "", "budget file to check, .nebula.yaml format")
+	fs.IntVar(&c.runs, "n", 1, "times to send the requests; budgets apply to the median")
+	fs.BoolVar(&c.asJSON, "json", false, "print the measured metrics and results as JSON")
+	fs.DurationVar(&c.timeout, "timeout", 30*time.Second, "time to wait for a response and for its profile")
+}
+
+func (c *common) rules() []assert.Rule {
+	if c.budget == "" {
+		return nil
+	}
+	f, err := os.Open(c.budget)
+	if err != nil {
+		fail(err)
+	}
+	defer f.Close()
+	rules, err := assert.Parse(f)
+	if err != nil {
+		fail(fmt.Errorf("%s: %w", c.budget, err))
+	}
+	return rules
+}
+
+func (c *common) client() *client {
+	return &client{agent: strings.TrimRight(c.agent, "/"), password: os.Getenv("NEBULA_UI_PASSWORD"), http: &http.Client{Timeout: c.timeout}}
+}
 
 func main() {
-	if len(os.Args) < 2 || os.Args[1] != "curl" {
-		if len(os.Args) >= 2 && (os.Args[1] == "-version" || os.Args[1] == "--version") {
-			fmt.Println("nebula", version)
-			return
-		}
+	if len(os.Args) >= 2 && (os.Args[1] == "-version" || os.Args[1] == "--version") {
+		fmt.Println("nebula", version)
+		return
+	}
+	if len(os.Args) < 2 || (os.Args[1] != "curl" && os.Args[1] != "run") {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
-	fs := flag.NewFlagSet("curl", flag.ExitOnError)
+	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage); fs.PrintDefaults() }
-	agent := fs.String("agent", envOr("NEBULA_AGENT", "http://127.0.0.1:8082"), "address of the agent's interface (NEBULA_AGENT)")
-	key := fs.String("key", envOr("NEBULA_TRIGGER_KEY", "1"), "value of the X-Nebula-Profile header: nebula.trigger_key when set (NEBULA_TRIGGER_KEY)")
-	budget := fs.String("assert", "", "budget file to check, .nebula.yaml format")
+	var opts common
+	opts.register(fs)
+	if os.Args[1] == "run" {
+		runScenario(fs, &opts)
+	} else {
+		runCurl(fs, &opts)
+	}
+}
+
+func runCurl(fs *flag.FlagSet, opts *common) {
 	method := fs.String("X", "GET", "HTTP method")
 	data := fs.String("d", "", "request body")
-	runs := fs.Int("n", 1, "requests to send; budgets apply to the median")
-	asJSON := fs.Bool("json", false, "print the measured metrics and results as JSON")
-	timeout := fs.Duration("timeout", 30*time.Second, "time to wait for the response and for its profile")
-	var extra headers
+	var extra repeated
 	fs.Var(&extra, "H", "extra request header, \"Name: value\" (repeatable)")
 	fs.Parse(os.Args[2:])
 	if fs.NArg() != 1 {
 		fs.Usage()
 		os.Exit(2)
 	}
-	target := fs.Arg(0)
-
-	var rules []assert.Rule
-	if *budget != "" {
-		f, err := os.Open(*budget)
-		if err != nil {
-			fail(err)
-		}
-		rules, err = assert.Parse(f)
-		f.Close()
-		if err != nil {
-			fail(fmt.Errorf("%s: %w", *budget, err))
-		}
+	extraHeaders, err := parseHeaders(extra)
+	if err != nil {
+		fail(err)
 	}
-
-	client := &client{agent: strings.TrimRight(*agent, "/"), password: os.Getenv("NEBULA_UI_PASSWORD"), http: &http.Client{Timeout: *timeout}}
+	rules := opts.rules()
+	client := opts.client()
 	var measures []measure
-	for i := 0; i < max(1, *runs); i++ {
-		id, status, err := sendProfiled(client.http, *method, target, *data, *key, extra)
+	for i := 0; i < max(1, opts.runs); i++ {
+		a, err := send(client.http, outgoing{method: *method, url: fs.Arg(0), body: *data, headers: extraHeaders}, opts.key, false)
 		if err != nil {
 			fail(err)
 		}
-		m, err := client.collect(id, *timeout)
+		m, err := client.collect(a.profileID, opts.timeout)
 		if err != nil {
 			fail(err)
 		}
-		m.HTTPStatus = status
+		m.HTTPStatus = a.status
 		measures = append(measures, m)
 	}
 	m := median(measures)
 	results := assert.Check(rules, m.Summary.Endpoint, m.Metrics)
 
-	if *asJSON {
-		if err := json.NewEncoder(os.Stdout).Encode(jsonReport{Link: m.Link, Metrics: m.Metrics,
-			Recommendations: m.Recommendations, Request: m.Summary, Results: results}); err != nil {
+	if opts.asJSON {
+		if err := json.NewEncoder(os.Stdout).Encode(reportOf(m, results)); err != nil {
 			fail(err)
 		}
 	} else {
 		printReport(os.Stdout, m, results, len(measures))
 	}
+	exitOnFailure(results)
+}
+
+func exitOnFailure(results []assert.Result) {
 	for _, r := range results {
 		if !r.Passed {
 			os.Exit(1)

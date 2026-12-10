@@ -19,6 +19,13 @@ type jsonReport struct {
 	Results         []assert.Result          `json:"results"`
 }
 
+func reportOf(m measure, results []assert.Result) jsonReport {
+	if results == nil {
+		results = []assert.Result{}
+	}
+	return jsonReport{Link: m.Link, Metrics: m.Metrics, Recommendations: m.Recommendations, Request: m.Summary, Results: results}
+}
+
 func printReport(w io.Writer, m measure, results []assert.Result, runs int) {
 	s := m.Summary
 	fmt.Fprintf(w, "%s %s → %d\n", s.Method, s.URI, m.HTTPStatus)

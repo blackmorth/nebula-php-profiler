@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `nebula run FILE`: the requests of a `.http` scenario (VS Code REST Client, JetBrains) in order, with their
+  cookies, values captured from a response (`# @capture`, a CSRF token) and budgets per request.
 - Compare: a differential flame graph, each call path of the current selection red when slower than the
   baseline, blue when faster.
 - Export to speedscope (one profile per request, in time order) and pprof (wall, CPU, samples and memory, for
