@@ -263,7 +263,8 @@ method, body and headers; `--json` prints the measures for other tools.
   all sampled, and the memory allocated while each ran; with `nebula.call_stats=1`, also the exact number of
   calls, the time per call and the slowest call.
 - **Endpoints**: requests grouped by method and path, ranked by total time, with p95 and peak memory.
-- **Compare**: per-function difference between a baseline request and the current selection.
+- **Compare**: a differential flame graph, the current selection coloured by how each call path changed since a
+  baseline request (red slower, blue faster), then the difference per function.
 - **Export**: the selection as a speedscope file, a pprof profile or folded stacks, to open in other tools.
 
 The address of the page follows what is on screen (`#io&request=123…`): **Copy link** puts it in the clipboard,

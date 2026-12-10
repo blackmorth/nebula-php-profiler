@@ -132,6 +132,11 @@ tbody tr:hover { background: var(--panel); }
 tr.clickable { cursor: pointer; }
 .delta-up { color: var(--bad); }
 .delta-down { color: var(--good); }
+.diff-wrap { padding: 0 16px 8px; max-height: 45vh; overflow: auto; flex-shrink: 0; }
+#diff-flame { display: block; width: 100%; }
+.diff-slower { background: hsl(4 75% 50%); }
+.diff-faster { background: hsl(212 70% 50%); }
+.diff-same { background: #5b6270; }
 
 .tree td.name { padding-left: calc(8px + var(--depth, 0) * 16px); cursor: pointer; }
 .tree .twisty { display: inline-block; width: 14px; color: var(--muted); }

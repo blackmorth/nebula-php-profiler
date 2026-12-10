@@ -197,7 +197,14 @@
     <div id="view-compare" class="view" hidden>
       <div class="toolbar">
         <label>Baseline <select id="baseline" aria-label="Baseline request"></select></label>
-        <span class="hint">Compared with the current selection, per function, by sampled time per request.</span>
+        <span class="hint">Compared with the current selection, by sampled time per request.</span>
+      </div>
+      <div class="diff-wrap">
+        <div class="legend"><span class="legend-item"><i class="diff-slower"></i> slower than the baseline</span>
+          <span class="legend-item"><i class="diff-faster"></i> faster</span>
+          <span class="legend-item"><i class="diff-same"></i> unchanged</span>
+          <span class="hint">Shape: the current selection. A path the current selection no longer runs is in the table only.</span></div>
+        <canvas id="diff-flame" aria-label="Differential flame graph"></canvas>
       </div>
       <div class="table-wrap"><table class="sortable" id="cmp-table">
         <thead><tr>

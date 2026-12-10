@@ -9,7 +9,7 @@ import { bindBookmarklet } from './bookmarklet.js';
 import { drawFlame, flameHit, setGroup, showTooltip } from './flame.js';
 import { expandHotPath, renderTree } from './tree.js';
 import { bindSort, lastEndpoints, lastFunctions, renderEndpoints, renderFunctions } from './tables.js';
-import { drawCompare, renderCompare } from './compare.js';
+import { drawCompare, drawDiffFlame, renderCompare, showDiffTooltip } from './compare.js';
 import { bindGraph, drawGraph, graph } from './graph.js';
 import { lastIO, renderIO } from './io.js';
 
@@ -34,7 +34,9 @@ function init() {
     box.checked = state.group;
     box.addEventListener('change', () => setGroup(box.checked));
   }
-  window.addEventListener('resize', () => { if (state.view === 'flame') drawFlame(); });
+  window.addEventListener('resize', () => { if (state.view === 'flame') drawFlame(); if (state.view === 'compare') drawDiffFlame(); });
+  $('#diff-flame').addEventListener('mousemove', showDiffTooltip);
+  $('#diff-flame').addEventListener('mouseleave', () => { $('#tooltip').hidden = true; });
 
   $('#share').addEventListener('click', async () => {
     writeHash();

@@ -4,7 +4,7 @@ import { $, el, fmtBytes, fmtNs, fmtPct, showError, state } from './core.js';
 import { frameColor, isAppLibrary, libraryColor, libraryOf, shortName, TEMPLATES } from './names.js';
 import { loadView } from './navigation.js';
 
-const ROW = 18;
+export const ROW = 18;
 
 let flameBoxes = [];
 
