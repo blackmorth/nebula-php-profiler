@@ -25,6 +25,8 @@ Performance.
   watch by address instead of comparing names with 139 entries, on every call, profiled or not.
 - Agent: the I/O view and the recommendations work out each event's group and origin once (474 ms -> 29 ms for
   100 000 queries), and SQL is fingerprinted by hand-written scans instead of regular expressions (9× faster).
+- Agent: frame names are kept once for the whole store; saved profiles are read on every CPU at startup (four
+  times faster).
 - Agent: samples are recorded about ten times faster with one allocation each; the Functions view,
   recommendations and call trees over many requests take a fraction of the time they did.
 
