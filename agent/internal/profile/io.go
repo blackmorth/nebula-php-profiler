@@ -204,10 +204,6 @@ func originOf(stack []string, app map[string]bool) string {
 }
 
 var (
-	sqlString  = regexp.MustCompile(`'(?:[^'\\]|\\.|'')*'`)
-	sqlNumber  = regexp.MustCompile(`\b\d+(?:\.\d+)?\b`)
-	sqlList    = regexp.MustCompile(`\(\s*\?(?:\s*,\s*\?)+\s*\)`)
-	sqlSpace   = regexp.MustCompile(`\s+`)
 	keyNumber  = regexp.MustCompile(`\d+`)
 	pathNumber = regexp.MustCompile(`\d`)
 )
@@ -217,10 +213,7 @@ var (
 func Fingerprint(kind uint8, label string) string {
 	switch kind {
 	case protocol.KindSQL:
-		fp := sqlString.ReplaceAllString(label, "?")
-		fp = sqlNumber.ReplaceAllString(fp, "?")
-		fp = sqlList.ReplaceAllString(fp, "(?)")
-		return strings.TrimSpace(sqlSpace.ReplaceAllString(fp, " "))
+		return sqlFingerprint(label)
 	case protocol.KindHTTP:
 		if u, err := url.Parse(label); err == nil && u.Host != "" {
 			return u.Scheme + "://" + u.Host + genericPath(u.Path)
