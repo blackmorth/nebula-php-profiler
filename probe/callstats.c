@@ -3,53 +3,117 @@
 #include "stack.h"
 #include "protocol.h"
 
+#include "Zend/zend_extensions.h"
 #include "Zend/zend_observer.h"
+#include "SAPI.h"
 
 typedef struct {
     zend_string *name;
     uint64_t     calls;
-    uint64_t     wall_ns;  /* inclusive */
-    uint64_t     self_ns;  /* minus the time of the observed calls it made */
-    uint64_t     max_ns;
-    int64_t      memory;   /* net bytes allocated during the calls */
+    uint64_t     wall_ticks;  /* inclusive, in call_clock() units until the request ends */
+    uint64_t     self_ticks;  /* minus the time of the observed calls it made */
+    uint64_t     max_ticks;
+    int64_t      memory;      /* net bytes allocated during the calls */
 } call_stat;
 
 typedef struct {
     zend_execute_data *ex;
-    call_stat         *stat;
-    uint64_t           start_ns;
-    uint64_t           children_ns;
+    uint32_t           stat;  /* index in stats */
+    uint64_t           start_ticks;
+    uint64_t           children_ticks;
     size_t             start_memory;
 } open_call;
 
 #define MAX_OPEN_CALLS 1024
 
-ZEND_TLS HashTable  stats;          /* zend_function pointer -> call_stat */
+/*
+ * Each function finds its entry through a slot of its runtime cache rather than a hash lookup, which counted
+ * for a good part of the cost of a call. The slot holds the profile's generation in its high half and the entry
+ * index + 1 in its low half: a slot left by an earlier profile of the same long-running script reads as empty.
+ */
+static int  stat_slot_handle = -1;
+ZEND_TLS call_stat *stats;
+ZEND_TLS uint32_t   stats_count;
+ZEND_TLS uint32_t   stats_capacity;
+ZEND_TLS uint32_t   stats_generation;
 ZEND_TLS bool       stats_ready;
 ZEND_TLS open_call  open_calls[MAX_OPEN_CALLS];
 ZEND_TLS int        open_depth;
 ZEND_TLS int        skipped_depth;  /* calls past MAX_OPEN_CALLS, ignored */
 
-static void stat_dtor(zval *zv)
+/*
+ * Two clock reads per call are half the cost of observing it, and clock_gettime() costs several times a read of
+ * the CPU's own counter. Calls are timed in counter ticks, turned into nanoseconds at the end of the request by
+ * the ratio of the two clocks over the request itself: no calibration. The counter must tick at a constant rate
+ * on every core (an "invariant" TSC on x86; always so for the generic timer of arm64), otherwise
+ * clock_gettime() is used.
+ */
+#if defined(__x86_64__)
+# include <cpuid.h>
+# include <x86intrin.h>
+# include <stdio.h>
+static inline uint64_t cpu_counter(void) { return __rdtsc(); }
+/* Hypervisors may hide the CPUID bit; the kernel's own choice of the TSC as its clock says as much. */
+static bool kernel_clock_is_tsc(void)
 {
-    call_stat *stat = Z_PTR_P(zv);
-    zend_string_release(stat->name);
-    efree(stat);
+    char name[64] = "";
+    FILE *f = fopen("/sys/devices/system/clocksource/clocksource0/current_clocksource", "r");
+    if (!f) {
+        return false;
+    }
+    bool read = fgets(name, sizeof(name), f) != NULL;
+    fclose(f);
+    return read && (strcmp(name, "tsc\n") == 0 || strcmp(name, "hyperv_clocksource_tsc_page\n") == 0);
+}
+static bool cpu_counter_invariant(void)
+{
+    unsigned eax, ebx, ecx, edx;
+    if (__get_cpuid(0x80000007, &eax, &ebx, &ecx, &edx) && (edx & (1u << 8))) {
+        return true;
+    }
+    return kernel_clock_is_tsc();
+}
+#elif defined(__aarch64__)
+static inline uint64_t cpu_counter(void)
+{
+    uint64_t value;
+    __asm__ __volatile__("isb; mrs %0, cntvct_el0" : "=r"(value) : : "memory");
+    return value;
+}
+static bool cpu_counter_invariant(void) { return true; }
+#else
+static inline uint64_t cpu_counter(void) { return 0; }
+static bool cpu_counter_invariant(void) { return false; }
+#endif
+
+static bool use_cpu_counter;
+ZEND_TLS uint64_t request_start_ticks;
+ZEND_TLS uint64_t request_start_ns;
+
+static inline uint64_t call_clock(void)
+{
+    return EXPECTED(use_cpu_counter) ? cpu_counter() : nebula_mono_ns();
 }
 
-static call_stat *stat_for(zend_execute_data *ex)
+static uint32_t stat_for(zend_execute_data *ex)
 {
-    zend_ulong key = (zend_ulong)(uintptr_t)ex->func;
-    call_stat *stat = zend_hash_index_find_ptr(&stats, key);
-    if (stat) {
-        return stat;
+    uintptr_t *slot = (uintptr_t *)&ZEND_OP_ARRAY_EXTENSION(&ex->func->op_array, stat_slot_handle);
+    uintptr_t known = *slot;
+    if (EXPECTED((uint32_t)(known >> 32) == stats_generation && (uint32_t)known != 0)) {
+        return (uint32_t)known - 1;
     }
+    if (stats_count == stats_capacity) {
+        stats_capacity = stats_capacity ? stats_capacity * 2 : 256;
+        stats = safe_erealloc(stats, stats_capacity, sizeof(*stats), 0);
+    }
+    uint32_t index = stats_count++;
+    call_stat *stat = &stats[index];
+    memset(stat, 0, sizeof(*stat));
     char name[NEBULA_MAX_FRAME_NAME];
     size_t len = nebula_frame_name(ex, nebula_is_outermost(ex), name, sizeof(name));
-    stat = ecalloc(1, sizeof(*stat));
     stat->name = zend_string_init(name, len, 0);
-    zend_hash_index_add_new_ptr(&stats, key, stat);
-    return stat;
+    *slot = ((uintptr_t)stats_generation << 32) | (index + 1);
+    return index;
 }
 
 static void observer_begin(zend_execute_data *ex)
@@ -64,9 +128,9 @@ static void observer_begin(zend_execute_data *ex)
     open_call *call = &open_calls[open_depth++];
     call->ex = ex;
     call->stat = stat_for(ex);
-    call->children_ns = 0;
+    call->children_ticks = 0;
     call->start_memory = zend_memory_usage(0);
-    call->start_ns = nebula_mono_ns();
+    call->start_ticks = call_clock();
 }
 
 static void observer_end(zend_execute_data *ex, zval *return_value)
@@ -87,23 +151,33 @@ static void observer_end(zend_execute_data *ex, zval *return_value)
     if (slot < 0) {
         return;
     }
-    uint64_t now = nebula_mono_ns();
+    uint64_t now = call_clock();
     open_call *call = &open_calls[slot];
-    uint64_t elapsed = now - call->start_ns;
-    call_stat *stat = call->stat;
+    /* A counter read on another core can be a hair behind. */
+    uint64_t elapsed = now > call->start_ticks ? now - call->start_ticks : 0;
+    call_stat *stat = &stats[call->stat];
     stat->calls++;
-    stat->wall_ns += elapsed;
-    stat->self_ns += elapsed > call->children_ns ? elapsed - call->children_ns : 0;
-    if (elapsed > stat->max_ns) {
-        stat->max_ns = elapsed;
+    stat->wall_ticks += elapsed;
+    stat->self_ticks += elapsed > call->children_ticks ? elapsed - call->children_ticks : 0;
+    if (elapsed > stat->max_ticks) {
+        stat->max_ticks = elapsed;
     }
     stat->memory += (int64_t)zend_memory_usage(0) - (int64_t)call->start_memory;
 
     open_depth = slot;
     if (slot > 0) {
-        open_calls[slot - 1].children_ns += elapsed;
+        open_calls[slot - 1].children_ticks += elapsed;
     }
 }
+
+/*
+ * The engine asks once per function and request whether to observe it, at its first call, and keeps the answer
+ * in the request's runtime cache. Under a SAPI that starts every request with a fresh cache (PHP-FPM, Apache,
+ * CGI, the built-in server), a function first called while no profile runs is left unobserved: requests that
+ * are not profiled pay almost nothing. Elsewhere (CLI scripts, FrankenPHP workers) the cache outlives the
+ * profiles started by nebula_start(), so every function is observed for the case a profile starts later.
+ */
+static bool observe_lazily;
 
 static zend_observer_fcall_handlers observer_init(zend_execute_data *ex)
 {
@@ -111,17 +185,42 @@ static zend_observer_fcall_handlers observer_init(zend_execute_data *ex)
     if (!ex->func || ex->func->type != ZEND_USER_FUNCTION) {
         return (zend_observer_fcall_handlers){NULL, NULL};
     }
+    if (observe_lazily && !(nebula_request.active && stats_ready)) {
+        return (zend_observer_fcall_handlers){NULL, NULL};
+    }
     return (zend_observer_fcall_handlers){observer_begin, observer_end};
+}
+
+static bool sapi_resets_runtime_cache(void)
+{
+    static const char *const per_request[] = {"fpm-fcgi", "apache2handler", "cgi-fcgi", "cli-server", "litespeed"};
+    for (size_t i = 0; i < sizeof(per_request) / sizeof(per_request[0]); i++) {
+        if (strcmp(sapi_module.name, per_request[i]) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void nebula_callstats_minit(void)
 {
+    observe_lazily = sapi_resets_runtime_cache();
+    use_cpu_counter = cpu_counter_invariant();
+    stat_slot_handle = zend_get_op_array_extension_handle("nebula");
     zend_observer_fcall_register(observer_init);
 }
 
 void nebula_callstats_request_start(void)
 {
-    zend_hash_init(&stats, 256, NULL, stat_dtor, 0);
+    stats = NULL;
+    stats_count = 0;
+    stats_capacity = 0;
+    /* 0 never names a profile, so that a slot still zero reads as empty. */
+    if (++stats_generation == 0) {
+        stats_generation = 1;
+    }
+    request_start_ns = nebula_mono_ns();
+    request_start_ticks = call_clock();
     stats_ready = true;
     open_depth = 0;
     skipped_depth = 0;
@@ -140,32 +239,39 @@ void nebula_callstats_request_end(uint64_t request_id)
     if (!stats_ready) {
         return;
     }
+    uint64_t elapsed_ticks = call_clock() - request_start_ticks;
+    uint64_t elapsed_ns = nebula_mono_ns() - request_start_ns;
+    double ns_per_tick = use_cpu_counter && elapsed_ticks > 0 ? (double)elapsed_ns / (double)elapsed_ticks : 1.0;
+
     /* Entries are spread over as many datagrams as needed; each one stands alone. */
     nebula_writer w;
     start_message(&w, request_id);
     size_t entries = 0;
-    call_stat *stat;
-    ZEND_HASH_FOREACH_PTR(&stats, stat) {
-        if (stat->calls == 0) {
-            continue;
+    for (uint32_t i = 0; i < stats_count; i++) {
+        call_stat *stat = &stats[i];
+        if (stat->calls > 0) {
+            size_t need = 2 + ZSTR_LEN(stat->name) + 5 * 8;
+            if (nebula_writer_room(&w) < need && entries > 0) {
+                nebula_transport_send(&w);
+                start_message(&w, request_id);
+                entries = 0;
+            }
+            nebula_put_str(&w, ZSTR_VAL(stat->name), ZSTR_LEN(stat->name));
+            nebula_put_u64(&w, stat->calls);
+            nebula_put_u64(&w, (uint64_t)((double)stat->wall_ticks * ns_per_tick));
+            nebula_put_u64(&w, (uint64_t)((double)stat->self_ticks * ns_per_tick));
+            nebula_put_u64(&w, (uint64_t)((double)stat->max_ticks * ns_per_tick));
+            nebula_put_u64(&w, (uint64_t)stat->memory);
+            entries++;
         }
-        size_t need = 2 + ZSTR_LEN(stat->name) + 5 * 8;
-        if (nebula_writer_room(&w) < need && entries > 0) {
-            nebula_transport_send(&w);
-            start_message(&w, request_id);
-            entries = 0;
-        }
-        nebula_put_str(&w, ZSTR_VAL(stat->name), ZSTR_LEN(stat->name));
-        nebula_put_u64(&w, stat->calls);
-        nebula_put_u64(&w, stat->wall_ns);
-        nebula_put_u64(&w, stat->self_ns);
-        nebula_put_u64(&w, stat->max_ns);
-        nebula_put_u64(&w, (uint64_t)stat->memory);
-        entries++;
-    } ZEND_HASH_FOREACH_END();
+        zend_string_release(stat->name);
+    }
     if (entries > 0) {
         nebula_transport_send(&w);
     }
-    zend_hash_destroy(&stats);
+    if (stats) {
+        efree(stats);
+        stats = NULL;
+    }
     stats_ready = false;
 }

@@ -14,3 +14,27 @@ run "loaded, request not profiled, call_stats=1" php $ext -d nebula.call_stats=1
 run "profiled, call_stats=0, 1 ms interval" env NEBULA_PROFILE=1 php $ext -d nebula.call_stats=0
 run "profiled, call_stats=1, 1 ms interval" env NEBULA_PROFILE=1 php $ext -d nebula.call_stats=1
 run "profiled, call_stats=0, 10 ms interval" env NEBULA_PROFILE=1 php $ext -d nebula.call_stats=0 -d nebula.sample_interval_us=10000
+
+# Under a web SAPI (here the built-in server; PHP-FPM and Apache behave the same) call_stats leaves the functions
+# of a request that is not profiled unobserved.
+cat > /tmp/median.php <<'PHP'
+<?php
+$context = stream_context_create(["http" => ["header" => $argv[1]]]);
+$times = [];
+for ($i = 0; $i < 7; $i++) {
+    $times[] = (int) file_get_contents("http://127.0.0.1:8099/workload.php", false, $context);
+}
+sort($times);
+echo $times[3], "\n";
+PHP
+web() {
+    label=$1; header=$2; shift 2
+    php "$@" -S 127.0.0.1:8099 -t /src/tests/bench >/dev/null 2>&1 &
+    server=$!
+    sleep 0.5
+    php /tmp/median.php "$header" | xargs printf "%-58s %8s us\n" "$label"
+    kill $server; wait $server 2>/dev/null || true
+}
+web "web: without the extension" "X-None: 1"
+web "web: loaded, request not profiled, call_stats=1" "X-None: 1" $ext -d nebula.call_stats=1
+web "web: profiled, call_stats=1, 1 ms interval" "X-Nebula-Profile: 1" $ext -d nebula.call_stats=1

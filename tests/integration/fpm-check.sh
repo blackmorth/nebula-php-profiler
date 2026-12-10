@@ -35,3 +35,31 @@ $ok = count($r) === 8 && count($ids) === 8 && count($pids) > 1 && $r[0]["sapi"] 
 printf("  %s 8 FastCGI requests profiled from %d workers, %d distinct ids, sapi %s, endpoint %s\n",
     $ok ? "ok  " : "FAIL", count($pids), count($ids), $r[0]["sapi"] ?? "?", $r[0]["endpoint"] ?? "?");
 exit($ok ? 0 : 1);'
+
+# call_stats under FPM: a worker leaves the functions of a request that is not profiled unobserved, and must still
+# count them in the next request it profiles (the engine asks again in every request). opcache keeps the
+# compiled functions across the two requests.
+php -r 'file_get_contents("http://127.0.0.1:8082/api/reset", false, stream_context_create(["http" => ["method" => "POST"]]));'
+sed -i 's/pm.max_children = 4/pm.max_children = 1/' /tmp/fpm.conf
+opcache="-d zend_extension=opcache"
+php -m | grep -q 'Zend OPcache' && opcache="" # built in since PHP 8.5
+php-fpm -R -y /tmp/fpm.conf $opcache -d opcache.enable=1 -d extension=/tmp/probe/modules/nebula.so \
+    -d nebula.socket_path=/tmp/nebula.sock -d nebula.call_stats=1 &
+fpm=$!
+sleep 1
+php /src/tests/integration/fcgi.php 127.0.0.1:9000 /src/tests/integration/web.php >/dev/null
+php /src/tests/integration/fcgi.php 127.0.0.1:9000 /src/tests/integration/web.php 1 >/dev/null
+php /src/tests/integration/fcgi.php 127.0.0.1:9000 /src/tests/integration/web.php >/dev/null
+php /src/tests/integration/fcgi.php 127.0.0.1:9000 /src/tests/integration/web.php 1 >/dev/null
+sleep 0.5
+kill $fpm; wait $fpm 2>/dev/null || true
+php -r '
+$base = "http://127.0.0.1:8082";
+$counts = [];
+foreach (json_decode(file_get_contents("$base/api/requests"), true) as $r) {
+    $calls = array_column(json_decode(file_get_contents("$base/api/functions?requests={$r["id"]}"), true), "calls", "name");
+    $counts[] = $calls["handle"] ?? 0;
+}
+$ok = $counts === [1, 1];
+printf("  %s call_stats in FPM after unprofiled requests: handle() counted %s\n", $ok ? "ok  " : "FAIL", json_encode($counts));
+exit($ok ? 0 : 1);'
