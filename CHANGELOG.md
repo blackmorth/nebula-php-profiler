@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Endpoints: the trend of the latest requests of each endpoint, and its change (newer half against older half,
+  red from +20%).
 - `nebula_count('emails.sent')`: the application's own counters, shown with the request, printed by `nebula curl`
   and bounded by budgets (`metrics[emails.sent]: <= 1`). Returns at once when nothing is profiled. A new message
   (type 9), which older agents skip.

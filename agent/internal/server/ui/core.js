@@ -51,6 +51,14 @@ export function el(tag, attrs = {}, ...children) {
   return node;
 }
 
+// svgEl is el for SVG elements, which need their namespace.
+export function svgEl(tag, attrs = {}, ...children) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  for (const c of children) node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return node;
+}
+
 export async function api(path) {
   const res = await fetch(path, { cache: 'no-store' });
   if (!res.ok) throw new Error(path + ': ' + res.status);

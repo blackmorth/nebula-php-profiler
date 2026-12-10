@@ -1,6 +1,6 @@
 // Sortable tables: functions and endpoints.
 
-import { $, el, fmtBytes, fmtNs, state } from './core.js';
+import { $, el, fmtBytes, fmtNs, state, svgEl } from './core.js';
 import { selectScope } from './requests.js';
 import { showView } from './navigation.js';
 
@@ -68,5 +68,20 @@ export function renderEndpoints(rows) {
     el('td', { class: 'num' }, fmtNs(e.max_wall_ns)),
     el('td', { class: 'num' }, fmtNs(e.avg_cpu_ns)),
     el('td', { class: 'num' }, fmtBytes(e.peak_memory)),
+    el('td', { class: 'trend' }, sparkline(e.trend || [])),
+    el('td', { class: 'num ' + (e.change_pct >= 20 ? 'delta-up' : e.change_pct <= -20 ? 'delta-down' : '') },
+      e.change_pct ? (e.change_pct > 0 ? '+' : '−') + Math.abs(e.change_pct) + '%' : ''),
   )));
+}
+
+// sparkline draws the wall time of an endpoint's latest requests, oldest on the left, on a scale from 0.
+function sparkline(walls) {
+  const width = 120, height = 22;
+  if (walls.length < 2) return '';
+  const top = Math.max(...walls);
+  const points = walls.map((w, i) => `${(i * width / (walls.length - 1)).toFixed(1)},${(height - 1 - w / top * (height - 2)).toFixed(1)}`);
+  return svgEl('svg', { width, height, viewBox: `0 0 ${width} ${height}`, class: 'sparkline', role: 'img',
+    'aria-label': `${walls.length} latest requests, slowest ${fmtNs(top)}` },
+  svgEl('title', {}, `${walls.length} latest requests, oldest first; slowest ${fmtNs(top)}`),
+  svgEl('polyline', { points: points.join(' ') }));
 }

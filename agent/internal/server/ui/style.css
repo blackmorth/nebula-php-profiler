@@ -132,6 +132,9 @@ tbody tr:hover { background: var(--panel); }
 tr.clickable { cursor: pointer; }
 .delta-up { color: var(--bad); }
 .delta-down { color: var(--good); }
+td.trend { padding-top: 2px; padding-bottom: 2px; }
+.sparkline { display: block; }
+.sparkline polyline { fill: none; stroke: #f59e0b; stroke-width: 1.5; }
 .diff-wrap { padding: 0 16px 8px; max-height: 45vh; overflow: auto; flex-shrink: 0; }
 #diff-flame { display: block; width: 100%; }
 .diff-slower { background: hsl(4 75% 50%); }

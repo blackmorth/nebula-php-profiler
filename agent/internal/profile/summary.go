@@ -4,6 +4,8 @@ package profile
 
 import (
 	"maps"
+	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -125,16 +127,45 @@ type EndpointStats struct {
 	MaxWallNs  uint64 `json:"max_wall_ns"`
 	AvgCPUNs   uint64 `json:"avg_cpu_ns"`
 	PeakMemory uint64 `json:"peak_memory"`
+	// Trend is the wall time of the latest requests, oldest first, at most trendLength of them.
+	Trend []uint64 `json:"trend"`
+	// ChangePct compares the median wall time of the newer half of the requests with the older half's: +40 is
+	// 40% slower. 0 below minTrendRequests, too few to tell a change from noise.
+	ChangePct int `json:"change_pct"`
+}
+
+const (
+	trendLength      = 60
+	minTrendRequests = 10
+)
+
+// wallChange is ChangePct for wall times in the order of the requests.
+func wallChange(walls []uint64) int {
+	if len(walls) < minTrendRequests {
+		return 0
+	}
+	older, newer := medianOf(walls[:len(walls)/2]), medianOf(walls[len(walls)/2:])
+	if older == 0 {
+		return 0
+	}
+	return int(math.Round((float64(newer) - float64(older)) * 100 / float64(older)))
+}
+
+func medianOf(values []uint64) uint64 {
+	sorted := slices.Clone(values)
+	slices.Sort(sorted)
+	return sorted[len(sorted)/2]
 }
 
 // Endpoints ranks endpoints by total wall time, the best place to start optimising.
 func (s *Store) Endpoints() []EndpointStats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	walls := map[string][]uint64{}
+	walls := map[string][]uint64{} // in the order the requests came
 	cpus := map[string]uint64{}
 	peaks := map[string]uint64{}
-	for _, r := range s.requests {
+	for _, id := range s.order {
+		r := s.requests[id]
 		if !r.Done {
 			continue
 		}
@@ -143,8 +174,9 @@ func (s *Store) Endpoints() []EndpointStats {
 		peaks[r.Endpoint] = max(peaks[r.Endpoint], r.PeakMemory)
 	}
 	out := []EndpointStats{}
-	for ep, w := range walls {
-		sort.Slice(w, func(i, j int) bool { return w[i] < w[j] })
+	for ep, inOrder := range walls {
+		w := slices.Clone(inOrder)
+		slices.Sort(w)
 		var total uint64
 		for _, v := range w {
 			total += v
@@ -153,6 +185,7 @@ func (s *Store) Endpoints() []EndpointStats {
 		out = append(out, EndpointStats{
 			Endpoint: ep, Requests: len(w), AvgWallNs: total / n, P95WallNs: w[(len(w)*95-1)/100],
 			MaxWallNs: w[len(w)-1], AvgCPUNs: cpus[ep] / n, PeakMemory: peaks[ep],
+			Trend: inOrder[max(0, len(inOrder)-trendLength):], ChangePct: wallChange(inOrder),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

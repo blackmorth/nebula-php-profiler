@@ -178,3 +178,28 @@ func TestAReusedIDStartsANewRequest(t *testing.T) {
 		t.Errorf("requests listed: %d, want 1", n)
 	}
 }
+
+func TestEndpointTrendFlagsASlowerEndpoint(t *testing.T) {
+	s := NewStore(100)
+	walls := []uint64{30, 10, 11, 10, 12, 10, 20, 21, 19, 22, 20, 20} // a cold start, then twice as slow
+	for i, w := range walls {
+		begin(s, uint64(i+1), "GET", "/shop")
+		end(s, uint64(i+1), w*ms)
+	}
+	begin(s, 99, "GET", "/few")
+	end(s, 99, 5*ms)
+	stats := map[string]EndpointStats{}
+	for _, e := range s.Endpoints() {
+		stats[e.Endpoint] = e
+	}
+	shop := stats["GET /shop"]
+	if len(shop.Trend) != len(walls) || shop.Trend[0] != 30*ms || shop.Trend[len(walls)-1] != 20*ms {
+		t.Errorf("trend in the order of the requests: %v", shop.Trend)
+	}
+	if shop.ChangePct != 82 { // median 11 ms, then 20 ms
+		t.Errorf("change: %d%%, want 82%%", shop.ChangePct)
+	}
+	if few := stats["GET /few"]; few.ChangePct != 0 || len(few.Trend) != 1 {
+		t.Errorf("too few requests to tell a change: %+v", few)
+	}
+}

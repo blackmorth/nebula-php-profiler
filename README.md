@@ -311,7 +311,9 @@ nebula run --assert .nebula.yaml --var base=http://127.0.0.1:8000 -n 3 login.htt
 - **Functions**: self time (spent in the function itself), inclusive time (with what it called) and CPU time,
   all sampled, and the memory allocated while each ran; with `nebula.call_stats=1`, also the exact number of
   calls, the time per call and the slowest call.
-- **Endpoints**: requests grouped by method and path, ranked by total time, with p95 and peak memory.
+- **Endpoints**: requests grouped by method and path, ranked by total time, with p95, peak memory, the trend of
+  the latest requests and how much slower or faster the newer half is than the older (from 10 requests). With
+  `nebula.sample_rate` in production and profiles kept on disk, it follows each page over days.
 - **Compare**: a differential flame graph, the current selection coloured by how each call path changed since a
   baseline request (red slower, blue faster), then the difference per function.
 - **Export**: the selection as a speedscope file, a pprof profile or folded stacks, to open in other tools.

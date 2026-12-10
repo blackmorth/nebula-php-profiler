@@ -1,7 +1,7 @@
 // The call graph. One box per function, whatever the paths that reach it, and one arrow per caller → callee:
 // where the call tree repeats a function under every caller, the graph shows how the time converges on it.
 
-import { $, el, fmtBytes, fmtNs, fmtPct, state } from './core.js';
+import { $, el, fmtBytes, fmtNs, fmtPct, state, svgEl } from './core.js';
 import { libraryColor, libraryOf, shortName } from './names.js';
 import { legendItem, renderLegend, showTooltip } from './flame.js';
 
@@ -137,13 +137,6 @@ export function drawGraph() {
   for (const n of nodes) n.hot = hotNodes.has(n.name);
   graph.nodes = nodes;
 
-  const NS = 'http://www.w3.org/2000/svg';
-  const svgEl = (tag, attrs = {}, ...children) => {
-    const n = document.createElementNS(NS, tag);
-    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
-    for (const c of children) n.append(c instanceof Node ? c : document.createTextNode(String(c)));
-    return n;
-  };
   const byName = new Map(nodes.map((n) => [n.name, n]));
   const view = svgEl('g', { id: 'graph-view' });
   const defs = svgEl('defs', {},
