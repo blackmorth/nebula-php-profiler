@@ -279,15 +279,33 @@ static uint32_t frame_id(zend_execute_data *ex)
     return id;
 }
 
+/*
+ * The frames of the previous event: the calls of a loop come from the same frames, whose ids are then reused
+ * without a hash lookup. A frame is the same when it sits at the same address and runs the same function.
+ */
+ZEND_TLS zend_execute_data   *last_frames[MAX_EVENT_FRAMES];
+ZEND_TLS const zend_function *last_functions[MAX_EVENT_FRAMES];
+ZEND_TLS uint32_t             last_ids[MAX_EVENT_FRAMES];
+ZEND_TLS uint16_t             last_count;
+
 /* The PHP code that made the call, innermost first: user functions only, the internal ones are the event. */
 static uint16_t capture_frames(zend_execute_data *ex, uint32_t *out)
 {
     uint16_t n = 0;
     for (zend_execute_data *frame = ex->prev_execute_data; frame && n < MAX_EVENT_FRAMES; frame = frame->prev_execute_data) {
         if (frame->func && ZEND_USER_CODE(frame->func->type)) {
-            out[n++] = frame_id(frame);
+            if (n < last_count && last_frames[n] == frame && last_functions[n] == frame->func) {
+                out[n] = last_ids[n];
+            } else {
+                out[n] = frame_id(frame);
+                last_frames[n] = frame;
+                last_functions[n] = frame->func;
+                last_ids[n] = out[n];
+            }
+            n++;
         }
     }
+    last_count = n;
     return n;
 }
 
@@ -312,9 +330,7 @@ static void emit(uint8_t kind, uint64_t start_ns, uint64_t duration_ns, uint16_t
     nebula_put_u16(&events_writer, status);
     nebula_put_str(&events_writer, label, label_len);
     nebula_put_u16(&events_writer, frame_count);
-    for (uint16_t i = 0; i < frame_count; i++) {
-        nebula_put_u32(&events_writer, frames[i]);
-    }
+    nebula_put_u32_array(&events_writer, frames, frame_count);
     events_pending++;
 }
 
@@ -711,6 +727,7 @@ void nebula_io_request_start(void)
     events_dropped = 0;
     zend_hash_init(&transfers, 8, NULL, transfer_dtor, 0);
     zend_hash_init(&frame_ids, 64, NULL, NULL, 0);
+    last_count = 0;
     start_frames();
     start_events();
     ready = true;

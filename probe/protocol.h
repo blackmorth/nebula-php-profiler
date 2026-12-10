@@ -42,6 +42,8 @@ void nebula_put_u8(nebula_writer *w, uint8_t v);
 void nebula_put_u16(nebula_writer *w, uint16_t v);
 void nebula_put_u32(nebula_writer *w, uint32_t v);
 void nebula_put_u64(nebula_writer *w, uint64_t v);
+/* count u32 at once, as nebula_put_u32 would write them one by one. */
+void nebula_put_u32_array(nebula_writer *w, const uint32_t *values, size_t count);
 void nebula_put_str(nebula_writer *w, const char *s, size_t len);
 /* Room left for payload bytes. */
 size_t nebula_writer_room(const nebula_writer *w);

@@ -59,6 +59,23 @@ void nebula_put_u32(nebula_writer *w, uint32_t v)
     }
 }
 
+void nebula_put_u32_array(nebula_writer *w, const uint32_t *values, size_t count)
+{
+    if (!reserve(w, 4 * count)) {
+        return;
+    }
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    memcpy(w->buf + w->len, values, 4 * count);
+    w->len += 4 * count;
+#else
+    for (size_t i = 0; i < count; i++) {
+        for (int b = 0; b < 4; b++) {
+            w->buf[w->len++] = (uint8_t)(values[i] >> (8 * b));
+        }
+    }
+#endif
+}
+
 void nebula_put_u64(nebula_writer *w, uint64_t v)
 {
     if (reserve(w, 8)) {
