@@ -164,6 +164,9 @@ func (s *Store) load(dir string) (int, error) {
 		if _, exists := s.requests[r.ID]; exists {
 			continue
 		}
+		for _, st := range r.stacks {
+			s.intern(st.Frames)
+		}
 		s.requests[r.ID] = r
 		s.order = append(s.order, r.ID)
 	}

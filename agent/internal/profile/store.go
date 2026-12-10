@@ -77,7 +77,6 @@ type Request struct {
 
 	stacks    map[string]*Stack // by protocol.StackKey of their frames
 	ticks     uint64            // sum of the stacks' Ticks
-	names     map[string]string // frame names of the stacks, one copy each
 	calls     map[string]*protocol.CallStat
 	lastCPUNs uint64
 	// lastMemory is the memory usage at the previous sample; 0 before the first one.
@@ -132,8 +131,9 @@ type Store struct {
 	now       func() time.Time // replaced in tests
 	// appNamespaces are the first namespace segments of the application's own code, never folded.
 	appNamespaces map[string]bool
-	appVersion    uint64 // counts the changes of appNamespaces, see Stack.grouped
-	dir           string // where profiles are saved, "" to keep them in memory only
+	appVersion    uint64            // counts the changes of appNamespaces, see Stack.grouped
+	names         map[string]string // frame names, one copy each, see intern
+	dir           string            // where profiles are saved, "" to keep them in memory only
 }
 
 // SetAppNamespaces names the application's root namespaces ("App" by default).
@@ -155,7 +155,7 @@ func NewStore(capacity int) *Store {
 		capacity = 1
 	}
 	return &Store{capacity: capacity, requests: make(map[uint64]*Request), started: time.Now(), now: time.Now,
-		appNamespaces: map[string]bool{"App": true}, appVersion: 1}
+		appNamespaces: map[string]bool{"App": true}, appVersion: 1, names: map[string]string{}}
 }
 
 // EndpointOf groups requests by method and path, without the query string. Without a method the label is a
@@ -205,7 +205,7 @@ func (s *Store) Apply(msg any) {
 			st = r.stacks[protocol.StackKey(m.Frames)]
 		}
 		if st == nil {
-			st = &Stack{Frames: r.intern(m.FrameNames())}
+			st = &Stack{Frames: s.intern(m.FrameNames())}
 			r.stacks[protocol.StackKey(st.Frames)] = st
 		}
 		st.Ticks += uint64(m.Weight)
@@ -279,16 +279,21 @@ func (s *Store) Malformed() {
 	s.mu.Unlock()
 }
 
-// intern makes the frames of a new stack share the names already held by the request's other stacks.
-func (r *Request) intern(frames []string) []string {
-	if r.names == nil {
-		r.names = make(map[string]string)
+const maxInternedNames = 1 << 20
+
+// intern makes the frames of a new stack share the names already held by the store's other stacks: one copy
+// of each name, and merging the stacks of many requests compares names that are mostly the same string, which
+// Go tells equal from their address alone.
+func (s *Store) intern(frames []string) []string {
+	// Names of evicted requests stay; past this many (generated code, eval), start afresh.
+	if len(s.names) > maxInternedNames {
+		s.names = map[string]string{}
 	}
 	for i, f := range frames {
-		if known, ok := r.names[f]; ok {
+		if known, ok := s.names[f]; ok {
 			frames[i] = known
 		} else {
-			r.names[f] = f
+			s.names[f] = f
 		}
 	}
 	return frames
@@ -339,6 +344,7 @@ func (s *Store) Reset() {
 	}
 	s.requests = make(map[uint64]*Request)
 	s.order = nil
+	s.names = map[string]string{}
 }
 
 // Status summarises the store.
