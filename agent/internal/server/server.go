@@ -108,7 +108,7 @@ func New(store *profile.Store, version string) http.Handler {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
-	return securityHeaders(mux)
+	return securityHeaders(compressAPI(mux))
 }
 
 // selector reads ?requests=id,id or ?endpoint=...; neither selects every request.

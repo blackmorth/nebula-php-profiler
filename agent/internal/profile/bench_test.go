@@ -2,6 +2,7 @@ package profile
 
 import (
 	"fmt"
+	"os"
 	"testing"
 
 	"github.com/blackmorth/nebula-php-profiler/agent/internal/protocol"
@@ -67,5 +68,38 @@ func BenchmarkViews(b *testing.B) {
 				view()
 			}
 		})
+	}
+}
+
+func BenchmarkSave(b *testing.B) {
+	s := benchStore(b)
+	r := s.requests[1]
+	for i := 0; i < 20000; i++ { // a timeline as long as it may be
+		r.timeline = append(r.timeline, TimelinePoint{OffsetNs: uint64(i) * 1e6, Weight: 1, Stack: r.timeline[i%len(r.timeline)].Stack})
+	}
+	dir := b.TempDir()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := writeSaved(dir, toSaved(r)); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.StopTimer()
+	if info, err := os.Stat(savedPath(dir, 1)); err == nil {
+		b.ReportMetric(float64(info.Size()), "bytes")
+	}
+}
+
+func BenchmarkLoad(b *testing.B) {
+	s := benchStore(b)
+	dir := b.TempDir()
+	if err := writeSaved(dir, toSaved(s.requests[1])); err != nil {
+		b.Fatal(err)
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := readSaved(savedPath(dir, 1)); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
