@@ -38,6 +38,13 @@ type Stack struct {
 	// grouped are the frames with the libraries folded, for the namespaces of Store.appVersion grouped is of.
 	grouped      []string
 	groupedOfApp uint64
+	// ids number Frames in the store's name table of generation idsGen, see Store.frameIDs.
+	ids    []uint32
+	idsGen uint64
+	// groupedIDs number grouped, for the numbering groupedIDsGen and the namespaces groupedIDsOfApp.
+	groupedIDs      []uint32
+	groupedIDsGen   uint64
+	groupedIDsOfApp uint64
 }
 
 // TimelinePoint is one sample in the order it was taken, for the timeline view.
@@ -131,9 +138,13 @@ type Store struct {
 	now       func() time.Time // replaced in tests
 	// appNamespaces are the first namespace segments of the application's own code, never folded.
 	appNamespaces map[string]bool
-	appVersion    uint64            // counts the changes of appNamespaces, see Stack.grouped
-	names         map[string]string // frame names, one copy each, see intern
-	dir           string            // where profiles are saved, "" to keep them in memory only
+	appVersion    uint64 // counts the changes of appNamespaces, see Stack.grouped
+	// Frame names, one copy each, numbered: the views index arrays by these numbers rather than hash names.
+	// namesGen counts the times the table started afresh, which renumbers the names (see Stack.ids).
+	nameIDs  map[string]uint32
+	nameOf   []string
+	namesGen uint64
+	dir      string // where profiles are saved, "" to keep them in memory only
 }
 
 // SetAppNamespaces names the application's root namespaces ("App" by default).
@@ -155,7 +166,7 @@ func NewStore(capacity int) *Store {
 		capacity = 1
 	}
 	return &Store{capacity: capacity, requests: make(map[uint64]*Request), started: time.Now(), now: time.Now,
-		appNamespaces: map[string]bool{"App": true}, appVersion: 1, names: map[string]string{}}
+		appNamespaces: map[string]bool{"App": true}, appVersion: 1, nameIDs: map[string]uint32{}, namesGen: 1}
 }
 
 // EndpointOf groups requests by method and path, without the query string. Without a method the label is a
@@ -286,17 +297,42 @@ const maxInternedNames = 1 << 20
 // Go tells equal from their address alone.
 func (s *Store) intern(frames []string) []string {
 	// Names of evicted requests stay; past this many (generated code, eval), start afresh.
-	if len(s.names) > maxInternedNames {
-		s.names = map[string]string{}
+	if len(s.nameOf) > maxInternedNames {
+		s.resetNames()
 	}
 	for i, f := range frames {
-		if known, ok := s.names[f]; ok {
-			frames[i] = known
-		} else {
-			s.names[f] = f
-		}
+		frames[i] = s.nameOf[s.nameID(f)]
 	}
 	return frames
+}
+
+func (s *Store) resetNames() {
+	s.nameIDs = map[string]uint32{}
+	s.nameOf = nil
+	s.namesGen++
+}
+
+// nameID numbers a name, adding it to the table if new.
+func (s *Store) nameID(name string) uint32 {
+	if id, ok := s.nameIDs[name]; ok {
+		return id
+	}
+	id := uint32(len(s.nameOf))
+	s.nameIDs[name] = id
+	s.nameOf = append(s.nameOf, name)
+	return id
+}
+
+// frameIDs are the numbers of the stack's frames, worked out once per numbering.
+func (s *Store) frameIDs(st *Stack) []uint32 {
+	if st.idsGen != s.namesGen {
+		st.ids = st.ids[:0]
+		for _, f := range st.Frames {
+			st.ids = append(st.ids, s.nameID(f))
+		}
+		st.idsGen = s.namesGen
+	}
+	return st.ids
 }
 
 func (s *Store) request(id uint64) *Request {
@@ -344,7 +380,7 @@ func (s *Store) Reset() {
 	}
 	s.requests = make(map[uint64]*Request)
 	s.order = nil
-	s.names = map[string]string{}
+	s.resetNames()
 }
 
 // Status summarises the store.

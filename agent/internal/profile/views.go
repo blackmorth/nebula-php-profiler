@@ -28,33 +28,35 @@ type Node struct {
 	SelfMemBytes uint64  `json:"self_mem_bytes"`
 	Children     []*Node `json:"children,omitempty"`
 
-	index map[string]*Node
+	id   uint32 // number of Name, see childByID
+	byID map[uint32]*Node
 }
 
 // Past this many children a node indexes them by name; below, comparing names one by one is faster.
 const nodeIndexFrom = 16
 
-func (n *Node) child(name string) *Node {
-	if n.index != nil {
-		if c, ok := n.index[name]; ok {
+// childByID finds or adds the child of a name numbered by Store.nameID, comparing numbers rather than names.
+func (n *Node) childByID(id uint32, name string) *Node {
+	if n.byID != nil {
+		if c, ok := n.byID[id]; ok {
 			return c
 		}
 	} else {
 		for _, c := range n.Children {
-			if c.Name == name {
+			if c.id == id {
 				return c
 			}
 		}
 	}
-	c := &Node{Name: name}
+	c := &Node{Name: name, id: id}
 	n.Children = append(n.Children, c)
 	switch {
-	case n.index != nil:
-		n.index[name] = c
+	case n.byID != nil:
+		n.byID[id] = c
 	case len(n.Children) > nodeIndexFrom:
-		n.index = make(map[string]*Node, 2*len(n.Children))
+		n.byID = make(map[uint32]*Node, 2*len(n.Children))
 		for _, other := range n.Children {
-			n.index[other.Name] = other
+			n.byID[other.id] = other
 		}
 	}
 	return c
@@ -97,13 +99,13 @@ func (s *Store) Profile(sel Selector) Profile {
 			root.CPUNs += st.CPUNs
 			root.Samples += st.Samples
 			root.MemBytes += st.MemBytes
-			frames := st.Frames
+			ids := s.frameIDs(st)
 			if sel.GroupLibraries {
-				frames = s.groupedFrames(st)
+				ids = s.groupedFrameIDs(st)
 			}
 			node := root
-			for _, frame := range frames {
-				node = node.child(frame)
+			for _, id := range ids {
+				node = node.childByID(id, s.nameOf[id])
 				node.WallNs += wall
 				node.CPUNs += st.CPUNs
 				node.Samples += st.Samples
@@ -144,12 +146,16 @@ func (s *Store) Functions(sel Selector) []Function {
 		Function
 		lastStack int // the stack that last added to InclusiveNs
 	}
-	byName := map[string]*entry{}
-	get := func(name string) *entry {
-		f := byName[name]
+	// By name number (see Store.nameID): an array index rather than a hash of the name, per frame.
+	var byID []*entry
+	get := func(id uint32) *entry {
+		for int(id) >= len(byID) {
+			byID = append(byID, nil)
+		}
+		f := byID[id]
 		if f == nil {
-			f = &entry{Function: Function{Name: name}}
-			byName[name] = f
+			f = &entry{Function: Function{Name: s.nameOf[id]}}
+			byID[id] = f
 		}
 		return f
 	}
@@ -160,14 +166,15 @@ func (s *Store) Functions(sel Selector) []Function {
 				continue
 			}
 			stackNo++
+			ids := s.frameIDs(st)
 			wall := st.Ticks * r.IntervalNs
-			leaf := get(st.Frames[len(st.Frames)-1])
+			leaf := get(ids[len(ids)-1])
 			leaf.SelfNs += wall
 			leaf.SelfCPUNs += st.CPUNs
 			leaf.SelfMemBytes += st.MemBytes
 			// A recursive function appears several times in a stack but spends the time once.
-			for _, frame := range st.Frames {
-				if f := get(frame); f.lastStack != stackNo {
+			for _, id := range ids {
+				if f := get(id); f.lastStack != stackNo {
 					f.lastStack = stackNo
 					f.InclusiveNs += wall
 					f.InclusiveMemBytes += st.MemBytes
@@ -175,7 +182,7 @@ func (s *Store) Functions(sel Selector) []Function {
 			}
 		}
 		for _, c := range r.calls {
-			f := get(c.Name)
+			f := get(s.nameID(c.Name))
 			f.Calls += c.Calls
 			f.CountedWallNs += c.WallNs
 			f.CountedSelfNs += c.SelfNs
@@ -183,9 +190,11 @@ func (s *Store) Functions(sel Selector) []Function {
 			f.Memory += c.Memory
 		}
 	}
-	out := make([]Function, 0, len(byName))
-	for _, f := range byName {
-		out = append(out, f.Function)
+	out := []Function{}
+	for _, f := range byID {
+		if f != nil {
+			out = append(out, f.Function)
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
@@ -257,6 +266,19 @@ func (s *Store) groupedFrames(st *Stack) []string {
 		st.groupedOfApp = s.appVersion
 	}
 	return st.grouped
+}
+
+// groupedFrameIDs number the frames of groupedFrames, worked out once per stack and numbering.
+func (s *Store) groupedFrameIDs(st *Stack) []uint32 {
+	grouped := s.groupedFrames(st)
+	if st.groupedIDsGen != s.namesGen || st.groupedIDsOfApp != st.groupedOfApp {
+		st.groupedIDs = st.groupedIDs[:0]
+		for _, f := range grouped {
+			st.groupedIDs = append(st.groupedIDs, s.nameID(f))
+		}
+		st.groupedIDsGen, st.groupedIDsOfApp = s.namesGen, st.groupedOfApp
+	}
+	return st.groupedIDs
 }
 
 // groupLibraries replaces each run of three or more consecutive library frames (namespaced code outside the
