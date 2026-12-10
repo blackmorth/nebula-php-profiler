@@ -10,19 +10,28 @@ import (
 	"github.com/blackmorth/nebula-php-profiler/agent/internal/protocol"
 )
 
+// Severity ranks a recommendation: what a developer in a hurry should fix first.
+type Severity string
+
+const (
+	SeverityHigh   Severity = "high"
+	SeverityMedium Severity = "medium"
+	SeverityLow    Severity = "low"
+)
+
+var severityRank = map[Severity]int{SeverityHigh: 0, SeverityMedium: 1, SeverityLow: 2}
+
 // Recommendation is one problem found in the selected requests, with what to do about it: the short list a
 // developer in a hurry reads first. Rules use the samples, the I/O events and the settings the probe reports.
 type Recommendation struct {
-	ID       string `json:"id"`
-	Severity string `json:"severity"` // high, medium or low
-	Title    string `json:"title"`
-	Detail   string `json:"detail"`
-	Fix      string `json:"fix"`
+	ID       string   `json:"id"`
+	Severity Severity `json:"severity"`
+	Title    string   `json:"title"`
+	Detail   string   `json:"detail"`
+	Fix      string   `json:"fix"`
 	// ImpactNs is the time per request the problem costs, as far as it can be measured; 0 when it cannot.
 	ImpactNs uint64 `json:"impact_ns"`
 }
-
-var severityRank = map[string]int{"high": 0, "medium": 1, "low": 2}
 
 // devEnvironments are APP_ENV values where checking files for changes is expected.
 var devEnvironments = map[string]bool{"dev": true, "local": true, "test": true, "development": true}
@@ -34,174 +43,20 @@ func (s *Store) Recommendations(sel Selector) []Recommendation {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	requests := s.selected(sel)
-	out := []Recommendation{}
 	if len(requests) == 0 {
-		return out
+		return []Recommendation{}
 	}
-	n := uint64(len(requests))
-	add := func(r Recommendation) { out = append(out, r) }
+	f := newFindings(requests, io)
+	f.phpSettings()
+	f.symfonyDebug()
+	f.filesCheckedOnEveryPage()
+	f.composerAutoload()
+	f.ioLoops()
+	f.failingCallsAndSlowQueries()
+	f.fileAccess()
+	f.waits()
 
-	var sampled uint64
-	facts := map[string]string{}
-	allCLI := true
-	var fileEvents int
-	for _, r := range requests {
-		sampled += r.SampledWallNs()
-		for k, v := range r.facts {
-			facts[k] = v
-		}
-		if r.SAPI != "cli" && r.SAPI != "phpdbg" {
-			allCLI = false
-		}
-		fileEvents += r.countKind(protocol.KindFile)
-	}
-	perRequest := func(ns uint64) uint64 { return ns / n }
-	share := func(ns uint64) float64 {
-		if sampled == 0 {
-			return 0
-		}
-		return float64(ns) / float64(sampled)
-	}
-	// timeIn is the sampled time of the stacks that contain a frame of the given kind (once per stack), summed
-	// for every kind in one pass over the stacks.
-	var timeByKind [8]uint64
-	for _, r := range requests {
-		for _, st := range r.stacks {
-			for kinds := st.frameKinds(); kinds != 0; kinds &= kinds - 1 {
-				timeByKind[bits.TrailingZeros8(uint8(kinds))] += st.Ticks * r.IntervalNs
-			}
-		}
-	}
-	timeIn := func(kind frameKind) uint64 { return timeByKind[bits.TrailingZeros8(uint8(kind))] }
-	pct := func(v float64) string { return strconv.FormatFloat(100*v, 'f', 0, 64) + "%" }
-	ms := func(ns uint64) string { return fmtMs(ns) }
-	env := strings.ToLower(facts["APP_ENV"])
-
-	// PHP settings.
-	switch {
-	case facts["opcache"] == "missing" && !allCLI:
-		add(Recommendation{ID: "opcache-missing", Severity: "high", Title: "OPcache is not installed",
-			Detail: "PHP compiles every file again on every request. OPcache usually makes a framework application two to three times faster.",
-			Fix:    "Install and enable OPcache (docker-php-ext-install opcache, or the php-opcache package)."})
-	case facts["opcache"] == "off" && !allCLI:
-		add(Recommendation{ID: "opcache-off", Severity: "high", Title: "OPcache is disabled",
-			Detail: "PHP compiles every file again on every request. OPcache usually makes a framework application two to three times faster.",
-			Fix:    "opcache.enable=1"})
-	case facts["opcache"] == "on" && facts["opcache.validate_timestamps"] == "1" && facts["opcache.revalidate_freq"] == "0" && !devEnvironments[env] && !allCLI:
-		add(Recommendation{ID: "opcache-revalidate", Severity: "low", Title: "OPcache checks every file for changes on each request",
-			Detail: "With opcache.validate_timestamps=1 and revalidate_freq=0, each included file costs a stat() call. Expected in development, wasted in production.",
-			Fix:    "In production: opcache.validate_timestamps=0, and reload PHP-FPM when deploying (or revalidate_freq=60)."})
-	}
-	if mode, ok := facts["xdebug.mode"]; ok && mode != "off" {
-		add(Recommendation{ID: "xdebug", Severity: "high", Title: "Xdebug is loaded (mode " + mode + ")",
-			Detail: "Xdebug slows every request, debugged or not, and distorts the profile: functions look slower than they are.",
-			Fix:    "Remove the extension where you measure and in production, or set xdebug.mode=off."})
-	}
-
-	// Symfony in debug mode: the traceable services exist only there. Their inclusive time holds the real work
-	// they wrap (a traced dispatch runs the listeners), so the cost is the samples spent in debug code itself.
-	isDebugFrame := func(f string) bool {
-		return strings.Contains(f, "\\Debug\\") || strings.Contains(f, "\\DataCollector\\") ||
-			strings.Contains(f, "\\Stopwatch\\") || strings.Contains(f, "Profiler\\Profiler::") ||
-			strings.Contains(f, "DebugClassLoader")
-	}
-	debugSeen := timeIn(frameSymfonyDebug)
-	if debugSeen > 0 {
-		debug := leafTimeIn(requests, isDebugFrame)
-		sev := "medium"
-		if share(debug) >= 0.10 {
-			sev = "high"
-		}
-		detail := "Debug-only services (TraceableEventDispatcher and the like) wrap the application; their own work takes " +
-			pct(share(debug)) + " of the time (" + ms(perRequest(debug)) + " per request), and debug mode also checks the cache for changes."
-		fix := "In production: APP_ENV=prod and APP_DEBUG=0. To measure a page, profile it with debug off too."
-		if devEnvironments[env] {
-			sev = "low"
-			fix = "Expected with APP_ENV=" + facts["APP_ENV"] + ": profile with APP_ENV=prod for timings close to production."
-		}
-		add(Recommendation{ID: "symfony-debug", Severity: sev, Title: "Symfony runs in debug mode", Detail: detail, Fix: fix, ImpactNs: perRequest(debug)})
-	}
-
-	// Files checked for changes on every page: AssetMapper, the config cache.
-	assets := timeIn(frameAssetMapper)
-	fresh := timeIn(frameConfigFresh)
-	if assets > 0 && share(assets) >= 0.05 {
-		add(Recommendation{ID: "asset-mapper", Severity: severityFor(share(assets), 0.25), Title: "AssetMapper checks the assets on every page",
-			Detail:   "Building the import map and checking each asset file for changes takes " + pct(share(assets)) + " of the time (" + ms(perRequest(assets)) + " per request).",
-			Fix:      "In production, run php bin/console asset-map:compile when deploying: assets are then served as files, without any check.",
-			ImpactNs: perRequest(assets)})
-	} else if fresh > 0 && share(fresh) >= 0.05 {
-		add(Recommendation{ID: "config-fresh", Severity: severityFor(share(fresh), 0.25), Title: "Symfony checks its cache for changes on every request",
-			Detail: "Checking the configuration files behind the cache takes " + pct(share(fresh)) + " of the time; this happens in debug mode.",
-			Fix:    "APP_DEBUG=0 in production.", ImpactNs: perRequest(fresh)})
-	}
-
-	// Composer looking up class files.
-	autoload := timeIn(frameAutoload)
-	if autoload > 0 && share(autoload) >= 0.03 {
-		add(Recommendation{ID: "composer-autoload", Severity: severityFor(share(autoload), 0.10), Title: "The Composer autoloader searches for class files",
-			Detail: "Finding the file of each class on disk takes " + pct(share(autoload)) + " of the time (" + ms(perRequest(autoload)) + " per request).",
-			Fix:    "composer dump-autoload --optimize --classmap-authoritative when deploying (or --apcu).", ImpactNs: perRequest(autoload)})
-	}
-
-	// I/O: loops, failing calls, slow queries, file accesses, sleeps, commands.
-	loops := 0
-	for _, g := range io.Groups {
-		if !g.Repeated || loops >= 3 || (g.Kind != "sql" && g.Kind != "cache" && g.Kind != "http") {
-			continue
-		}
-		loops++
-		what := map[string]string{"sql": "The same query", "cache": "The same cache call", "http": "The same HTTP call"}[g.Kind]
-		fix := map[string]string{
-			"sql":   "Load the rows in one query: a JOIN, WHERE id IN (...), or a Doctrine fetch join (addSelect) instead of lazy loading in the loop.",
-			"cache": "Fetch the keys together: MGET, getMulti(), or one cache entry for the whole list.",
-			"http":  "Call the service once for the whole list, cache the answers, or send the calls concurrently.",
-		}[g.Kind]
-		sev := "medium"
-		if g.MaxPerRequest >= 20 {
-			sev = "high"
-		}
-		add(Recommendation{ID: "loop-" + g.Kind + "-" + strconv.Itoa(loops), Severity: sev,
-			Title:  fmt.Sprintf("%s is run %d times in one request, from %s", what, g.MaxPerRequest, shortFrame(g.Origin)),
-			Detail: g.Fingerprint, Fix: fix, ImpactNs: perRequest(g.TotalNs)})
-	}
-	for _, g := range io.Groups {
-		if g.Kind == "http" && g.Count >= 2 && g.Failed == g.Count {
-			statuses := failedStatuses(io.Events, g.Fingerprint)
-			add(Recommendation{ID: "http-failing", Severity: "high",
-				Title:    fmt.Sprintf("All %d HTTP calls to %s fail", g.Count, g.Fingerprint),
-				Detail:   "Answers: " + statuses + ". Each one still costs a round trip (" + ms(perRequest(g.TotalNs)) + " per request).",
-				Fix:      "Check the service and the URLs. A 404 on every call of a cache (thumbnails, generated files) means the files are never stored, so they are looked for and made again on every page.",
-				ImpactNs: perRequest(g.TotalNs)})
-		}
-		if g.Kind == "sql" && g.MaxNs >= 100_000_000 {
-			add(Recommendation{ID: "slow-query", Severity: "medium", Title: "Slow query: " + ms(g.MaxNs),
-				Detail: g.Fingerprint, Fix: "Run EXPLAIN on it: an index on the columns of the WHERE and JOIN clauses is the usual fix.", ImpactNs: g.MaxNs})
-		}
-	}
-	if per := fileEvents / len(requests); per >= 30 {
-		add(Recommendation{ID: "file-reads", Severity: "low", Title: fmt.Sprintf("%d file reads per request", per),
-			Detail: "file_get_contents and file_put_contents calls; each one goes to the disk unless the result is cached.",
-			Fix:    "Read the files once and keep the result (in a cache pool or OPcache-backed PHP arrays)."})
-	}
-	stat := timeIn(frameFileCheck)
-	if stat > 0 && share(stat) >= 0.05 {
-		add(Recommendation{ID: "file-checks", Severity: severityFor(share(stat), 0.15), Title: "Many file system checks",
-			Detail: "file_exists, is_file, filemtime and the like take " + pct(share(stat)) + " of the time (" + ms(perRequest(stat)) + " per request).",
-			Fix:    "Check once and remember the answer; raise realpath_cache_size if paths are resolved again and again.", ImpactNs: perRequest(stat)})
-	}
-	for _, t := range io.Totals {
-		if t.Kind == "sleep" && share(t.TotalNs) >= 0.05 {
-			add(Recommendation{ID: "sleep", Severity: "medium", Title: "PHP sleeps " + ms(perRequest(t.TotalNs)) + " per request",
-				Detail: "sleep() and usleep() calls: the request waits without doing anything.", Fix: "Remove the waits from the request path, or move the work to a queue.", ImpactNs: perRequest(t.TotalNs)})
-		}
-		if t.Kind == "exec" && share(t.TotalNs) >= 0.05 {
-			add(Recommendation{ID: "exec", Severity: "medium", Title: fmt.Sprintf("%d external commands per request", t.Count/len(requests)),
-				Detail: "Starting a process (proc_open, shell_exec, exec) takes " + ms(perRequest(t.TotalNs)) + " per request.",
-				Fix:    "Use a PHP library instead of the command, or run it in a background job.", ImpactNs: perRequest(t.TotalNs)})
-		}
-	}
-
+	out := f.found
 	sort.SliceStable(out, func(i, j int) bool {
 		if severityRank[out[i].Severity] != severityRank[out[j].Severity] {
 			return severityRank[out[i].Severity] < severityRank[out[j].Severity]
@@ -209,6 +64,215 @@ func (s *Store) Recommendations(sel Selector) []Recommendation {
 		return out[i].ImpactNs > out[j].ImpactNs
 	})
 	return out
+}
+
+// findings is what the rules share: the selected requests, summed once, and the recommendations found so far.
+type findings struct {
+	requests   []*Request
+	io         IOReport
+	sampledNs  uint64            // sampled wall time of all the requests: the base of every share
+	facts      map[string]string // settings reported by the probe, the last request's winning
+	env        string            // APP_ENV, lower case
+	allCLI     bool              // only command-line scripts: OPcache does not matter
+	fileEvents int
+	// timeByKind is the sampled time of the stacks that contain a frame of each kind (once per stack), by bit.
+	timeByKind [8]uint64
+	found      []Recommendation
+}
+
+func newFindings(requests []*Request, io IOReport) *findings {
+	f := &findings{requests: requests, io: io, facts: map[string]string{}, allCLI: true, found: []Recommendation{}}
+	for _, r := range requests {
+		f.sampledNs += r.SampledWallNs()
+		for k, v := range r.facts {
+			f.facts[k] = v
+		}
+		if r.SAPI != "cli" && r.SAPI != "phpdbg" {
+			f.allCLI = false
+		}
+		f.fileEvents += r.countKind(protocol.KindFile)
+		for _, st := range r.stacks {
+			for kinds := st.frameKinds(); kinds != 0; kinds &= kinds - 1 {
+				f.timeByKind[bits.TrailingZeros8(uint8(kinds))] += st.Ticks * r.IntervalNs
+			}
+		}
+	}
+	f.env = strings.ToLower(f.facts["APP_ENV"])
+	return f
+}
+
+func (f *findings) add(r Recommendation) { f.found = append(f.found, r) }
+
+func (f *findings) perRequest(ns uint64) uint64 { return ns / uint64(len(f.requests)) }
+
+// share is the part of the sampled time ns stands for.
+func (f *findings) share(ns uint64) float64 {
+	if f.sampledNs == 0 {
+		return 0
+	}
+	return float64(ns) / float64(f.sampledNs)
+}
+
+// timeIn is the sampled time of the stacks that contain a frame of kind, a single frameKind bit.
+func (f *findings) timeIn(kind frameKind) uint64 {
+	return f.timeByKind[bits.TrailingZeros8(uint8(kind))]
+}
+
+// costs says how much of the time ns is, and how much per request: "12% of the time (3.4 ms per request)".
+func (f *findings) costs(ns uint64) string {
+	return pct(f.share(ns)) + " of the time (" + fmtMs(f.perRequest(ns)) + " per request)"
+}
+
+func pct(v float64) string { return strconv.FormatFloat(100*v, 'f', 0, 64) + "%" }
+
+func (f *findings) phpSettings() {
+	facts := f.facts
+	switch {
+	case facts["opcache"] == "missing" && !f.allCLI:
+		f.add(Recommendation{ID: "opcache-missing", Severity: SeverityHigh, Title: "OPcache is not installed",
+			Detail: "PHP compiles every file again on every request. OPcache usually makes a framework application two to three times faster.",
+			Fix:    "Install and enable OPcache (docker-php-ext-install opcache, or the php-opcache package)."})
+	case facts["opcache"] == "off" && !f.allCLI:
+		f.add(Recommendation{ID: "opcache-off", Severity: SeverityHigh, Title: "OPcache is disabled",
+			Detail: "PHP compiles every file again on every request. OPcache usually makes a framework application two to three times faster.",
+			Fix:    "opcache.enable=1"})
+	case facts["opcache"] == "on" && facts["opcache.validate_timestamps"] == "1" && facts["opcache.revalidate_freq"] == "0" && !devEnvironments[f.env] && !f.allCLI:
+		f.add(Recommendation{ID: "opcache-revalidate", Severity: SeverityLow, Title: "OPcache checks every file for changes on each request",
+			Detail: "With opcache.validate_timestamps=1 and revalidate_freq=0, each included file costs a stat() call. Expected in development, wasted in production.",
+			Fix:    "In production: opcache.validate_timestamps=0, and reload PHP-FPM when deploying (or revalidate_freq=60)."})
+	}
+	if mode, ok := facts["xdebug.mode"]; ok && mode != "off" {
+		f.add(Recommendation{ID: "xdebug", Severity: SeverityHigh, Title: "Xdebug is loaded (mode " + mode + ")",
+			Detail: "Xdebug slows every request, debugged or not, and distorts the profile: functions look slower than they are.",
+			Fix:    "Remove the extension where you measure and in production, or set xdebug.mode=off."})
+	}
+}
+
+// isDebugFrame: code that exists in Symfony's debug mode only.
+func isDebugFrame(frame string) bool {
+	return strings.Contains(frame, "\\Debug\\") || strings.Contains(frame, "\\DataCollector\\") ||
+		strings.Contains(frame, "\\Stopwatch\\") || strings.Contains(frame, "Profiler\\Profiler::") ||
+		strings.Contains(frame, "DebugClassLoader")
+}
+
+// symfonyDebug: the traceable services exist only in debug mode. Their inclusive time holds the real work they
+// wrap (a traced dispatch runs the listeners), so the cost is the samples spent in debug code itself.
+func (f *findings) symfonyDebug() {
+	if f.timeIn(frameSymfonyDebug) == 0 {
+		return
+	}
+	debug := leafTimeIn(f.requests, isDebugFrame)
+	sev := SeverityMedium
+	if f.share(debug) >= 0.10 {
+		sev = SeverityHigh
+	}
+	detail := "Debug-only services (TraceableEventDispatcher and the like) wrap the application; their own work takes " +
+		f.costs(debug) + ", and debug mode also checks the cache for changes."
+	fix := "In production: APP_ENV=prod and APP_DEBUG=0. To measure a page, profile it with debug off too."
+	if devEnvironments[f.env] {
+		sev = SeverityLow
+		fix = "Expected with APP_ENV=" + f.facts["APP_ENV"] + ": profile with APP_ENV=prod for timings close to production."
+	}
+	f.add(Recommendation{ID: "symfony-debug", Severity: sev, Title: "Symfony runs in debug mode", Detail: detail, Fix: fix, ImpactNs: f.perRequest(debug)})
+}
+
+// filesCheckedOnEveryPage: AssetMapper, the config cache.
+func (f *findings) filesCheckedOnEveryPage() {
+	assets := f.timeIn(frameAssetMapper)
+	fresh := f.timeIn(frameConfigFresh)
+	if assets > 0 && f.share(assets) >= 0.05 {
+		f.add(Recommendation{ID: "asset-mapper", Severity: severityFor(f.share(assets), 0.25), Title: "AssetMapper checks the assets on every page",
+			Detail:   "Building the import map and checking each asset file for changes takes " + f.costs(assets) + ".",
+			Fix:      "In production, run php bin/console asset-map:compile when deploying: assets are then served as files, without any check.",
+			ImpactNs: f.perRequest(assets)})
+	} else if fresh > 0 && f.share(fresh) >= 0.05 {
+		f.add(Recommendation{ID: "config-fresh", Severity: severityFor(f.share(fresh), 0.25), Title: "Symfony checks its cache for changes on every request",
+			Detail: "Checking the configuration files behind the cache takes " + pct(f.share(fresh)) + " of the time; this happens in debug mode.",
+			Fix:    "APP_DEBUG=0 in production.", ImpactNs: f.perRequest(fresh)})
+	}
+}
+
+// composerAutoload: Composer looking up class files on disk.
+func (f *findings) composerAutoload() {
+	autoload := f.timeIn(frameAutoload)
+	if autoload > 0 && f.share(autoload) >= 0.03 {
+		f.add(Recommendation{ID: "composer-autoload", Severity: severityFor(f.share(autoload), 0.10), Title: "The Composer autoloader searches for class files",
+			Detail: "Finding the file of each class on disk takes " + f.costs(autoload) + ".",
+			Fix:    "composer dump-autoload --optimize --classmap-authoritative when deploying (or --apcu).", ImpactNs: f.perRequest(autoload)})
+	}
+}
+
+// loopWhat and loopFix describe the I/O kinds whose loops (N+1) are reported.
+var (
+	loopWhat = map[string]string{"sql": "The same query", "cache": "The same cache call", "http": "The same HTTP call"}
+	loopFix  = map[string]string{
+		"sql":   "Load the rows in one query: a JOIN, WHERE id IN (...), or a Doctrine fetch join (addSelect) instead of lazy loading in the loop.",
+		"cache": "Fetch the keys together: MGET, getMulti(), or one cache entry for the whole list.",
+		"http":  "Call the service once for the whole list, cache the answers, or send the calls concurrently.",
+	}
+)
+
+// ioLoops: the same query, cache or HTTP call repeated from one place (N+1), the three costliest.
+func (f *findings) ioLoops() {
+	loops := 0
+	for _, g := range f.io.Groups {
+		if !g.Repeated || loops >= 3 || loopWhat[g.Kind] == "" {
+			continue
+		}
+		loops++
+		sev := SeverityMedium
+		if g.MaxPerRequest >= 20 {
+			sev = SeverityHigh
+		}
+		f.add(Recommendation{ID: "loop-" + g.Kind + "-" + strconv.Itoa(loops), Severity: sev,
+			Title:  fmt.Sprintf("%s is run %d times in one request, from %s", loopWhat[g.Kind], g.MaxPerRequest, shortFrame(g.Origin)),
+			Detail: g.Fingerprint, Fix: loopFix[g.Kind], ImpactNs: f.perRequest(g.TotalNs)})
+	}
+}
+
+func (f *findings) failingCallsAndSlowQueries() {
+	for _, g := range f.io.Groups {
+		if g.Kind == "http" && g.Count >= 2 && g.Failed == g.Count {
+			f.add(Recommendation{ID: "http-failing", Severity: SeverityHigh,
+				Title:    fmt.Sprintf("All %d HTTP calls to %s fail", g.Count, g.Fingerprint),
+				Detail:   "Answers: " + failedStatuses(f.io.Events, g.Fingerprint) + ". Each one still costs a round trip (" + fmtMs(f.perRequest(g.TotalNs)) + " per request).",
+				Fix:      "Check the service and the URLs. A 404 on every call of a cache (thumbnails, generated files) means the files are never stored, so they are looked for and made again on every page.",
+				ImpactNs: f.perRequest(g.TotalNs)})
+		}
+		if g.Kind == "sql" && g.MaxNs >= 100_000_000 {
+			f.add(Recommendation{ID: "slow-query", Severity: SeverityMedium, Title: "Slow query: " + fmtMs(g.MaxNs),
+				Detail: g.Fingerprint, Fix: "Run EXPLAIN on it: an index on the columns of the WHERE and JOIN clauses is the usual fix.", ImpactNs: g.MaxNs})
+		}
+	}
+}
+
+func (f *findings) fileAccess() {
+	if per := f.fileEvents / len(f.requests); per >= 30 {
+		f.add(Recommendation{ID: "file-reads", Severity: SeverityLow, Title: fmt.Sprintf("%d file reads per request", per),
+			Detail: "file_get_contents and file_put_contents calls; each one goes to the disk unless the result is cached.",
+			Fix:    "Read the files once and keep the result (in a cache pool or OPcache-backed PHP arrays)."})
+	}
+	stat := f.timeIn(frameFileCheck)
+	if stat > 0 && f.share(stat) >= 0.05 {
+		f.add(Recommendation{ID: "file-checks", Severity: severityFor(f.share(stat), 0.15), Title: "Many file system checks",
+			Detail: "file_exists, is_file, filemtime and the like take " + f.costs(stat) + ".",
+			Fix:    "Check once and remember the answer; raise realpath_cache_size if paths are resolved again and again.", ImpactNs: f.perRequest(stat)})
+	}
+}
+
+// waits: sleeps and external commands.
+func (f *findings) waits() {
+	for _, t := range f.io.Totals {
+		if t.Kind == "sleep" && f.share(t.TotalNs) >= 0.05 {
+			f.add(Recommendation{ID: "sleep", Severity: SeverityMedium, Title: "PHP sleeps " + fmtMs(f.perRequest(t.TotalNs)) + " per request",
+				Detail: "sleep() and usleep() calls: the request waits without doing anything.", Fix: "Remove the waits from the request path, or move the work to a queue.", ImpactNs: f.perRequest(t.TotalNs)})
+		}
+		if t.Kind == "exec" && f.share(t.TotalNs) >= 0.05 {
+			f.add(Recommendation{ID: "exec", Severity: SeverityMedium, Title: fmt.Sprintf("%d external commands per request", t.Count/len(f.requests)),
+				Detail: "Starting a process (proc_open, shell_exec, exec) takes " + fmtMs(f.perRequest(t.TotalNs)) + " per request.",
+				Fix:    "Use a PHP library instead of the command, or run it in a background job.", ImpactNs: f.perRequest(t.TotalNs)})
+		}
+	}
 }
 
 // frameKind marks the frames some recommendations look for, one bit each.
@@ -275,11 +339,11 @@ func leafTimeIn(requests []*Request, match func(frame string) bool) uint64 {
 	return total
 }
 
-func severityFor(share, high float64) string {
+func severityFor(share, high float64) Severity {
 	if share >= high {
-		return "high"
+		return SeverityHigh
 	}
-	return "medium"
+	return SeverityMedium
 }
 
 func failedStatuses(events []IOEvent, fingerprint string) string {
