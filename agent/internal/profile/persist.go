@@ -3,7 +3,6 @@ package profile
 import (
 	"compress/gzip"
 	"encoding/json"
-	"hash/maphash"
 	"log"
 	"os"
 	"path/filepath"
@@ -94,7 +93,7 @@ func fromSaved(s *savedRequest) *Request {
 		saved: true, begun: true,
 	}
 	for _, st := range s.Stacks {
-		r.addStack(st, maphash.String(stackSeed, protocol.StackKey(st.Frames)))
+		r.addStack(st, framesHash(st.Frames))
 		r.ticks += st.Ticks
 	}
 	for _, p := range s.Timeline {

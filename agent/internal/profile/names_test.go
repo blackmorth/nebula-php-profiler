@@ -2,7 +2,9 @@ package profile
 
 import (
 	"encoding/json"
+	"hash/maphash"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/blackmorth/nebula-php-profiler/agent/internal/protocol"
@@ -70,5 +72,12 @@ func TestStacksOfOneHashStayApart(t *testing.T) {
 	}
 	if find(a.Frames) != a || find(b.Frames) != b || find([]string{"{main}", "c"}) != nil || len(r.stacks) != 2 {
 		t.Error("stacks of one hash mixed up")
+	}
+}
+
+func TestFramesHashIsTheHashOfTheEncodedFrames(t *testing.T) {
+	frames := []string{"{main}", "App\\Controller::index", "", strings.Repeat("x", 300)}
+	if framesHash(frames) != maphash.String(stackSeed, protocol.StackKey(frames)) {
+		t.Fatal("a loaded stack would not be found by the samples of its request")
 	}
 }

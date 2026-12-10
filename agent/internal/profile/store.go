@@ -307,6 +307,19 @@ const maxInternedNames = 1 << 20
 // stackSeed seeds the hashes of Request.stackIndex.
 var stackSeed = maphash.MakeSeed()
 
+// framesHash is maphash.Bytes(stackSeed, raw) for the frames encoded as protocol.StackKey does, without the
+// encoded copy: maphash hashes a stream as it hashes its concatenation.
+func framesHash(frames []string) uint64 {
+	var h maphash.Hash
+	h.SetSeed(stackSeed)
+	for _, f := range frames {
+		h.WriteByte(byte(len(f)))
+		h.WriteByte(byte(len(f) >> 8))
+		h.WriteString(f)
+	}
+	return h.Sum64()
+}
+
 // addStack records a new stack of the request; hash is that of its encoded frames.
 func (r *Request) addStack(st *Stack, hash uint64) {
 	st.next = r.stackIndex[hash]
