@@ -3,6 +3,8 @@
 package profile
 
 import (
+	"encoding/binary"
+	"hash/maphash"
 	"net/url"
 	"sort"
 	"strings"
@@ -38,6 +40,7 @@ type Stack struct {
 	// grouped are the frames with the libraries folded, for the namespaces of Store.appVersion grouped is of.
 	grouped      []string
 	groupedOfApp uint64
+	next         *Stack // in Request.stackIndex, the next stack of the same hash
 	// ids number Frames in the store's name table of generation idsGen, see Store.frameIDs.
 	ids    []uint32
 	idsGen uint64
@@ -82,10 +85,13 @@ type Request struct {
 	// Superseded: the same process began another request, so this one will not end.
 	Superseded bool
 
-	stacks    map[string]*Stack // by protocol.StackKey of their frames
-	ticks     uint64            // sum of the stacks' Ticks
-	calls     map[string]*protocol.CallStat
-	lastCPUNs uint64
+	stacks []*Stack
+	// stackIndex finds a stack by a hash of its frames as encoded by protocol.StackKey (colliding ones are chained
+	// by Stack.next): keyed by the encoded frames themselves, the map held a second copy of every name.
+	stackIndex map[uint64]*Stack
+	ticks      uint64 // sum of the stacks' Ticks
+	calls      map[string]*protocol.CallStat
+	lastCPUNs  uint64
 	// lastMemory is the memory usage at the previous sample; 0 before the first one.
 	lastMemory uint64
 
@@ -209,15 +215,18 @@ func (s *Store) Apply(msg any) {
 		s.request(m.RequestID)
 	case *protocol.Sample:
 		r := s.request(m.RequestID)
-		var st *Stack
-		if m.RawFrames != nil {
-			st = r.stacks[string(m.RawFrames)] // looked up without copying the bytes
-		} else {
-			st = r.stacks[protocol.StackKey(m.Frames)]
+		raw := m.RawFrames
+		if raw == nil {
+			raw = []byte(protocol.StackKey(m.Frames))
+		}
+		hash := maphash.Bytes(stackSeed, raw)
+		st := r.stackIndex[hash]
+		for st != nil && !st.sameFrames(raw) {
+			st = st.next
 		}
 		if st == nil {
 			st = &Stack{Frames: s.intern(m.FrameNames())}
-			r.stacks[protocol.StackKey(st.Frames)] = st
+			r.addStack(st, hash)
 		}
 		st.Ticks += uint64(m.Weight)
 		r.ticks += uint64(m.Weight)
@@ -292,6 +301,31 @@ func (s *Store) Malformed() {
 
 const maxInternedNames = 1 << 20
 
+// stackSeed seeds the hashes of Request.stackIndex.
+var stackSeed = maphash.MakeSeed()
+
+// addStack records a new stack of the request; hash is that of its encoded frames.
+func (r *Request) addStack(st *Stack, hash uint64) {
+	st.next = r.stackIndex[hash]
+	r.stackIndex[hash] = st
+	r.stacks = append(r.stacks, st)
+}
+
+// sameFrames tells whether raw, frames encoded as protocol.StackKey does, are the frames of the stack.
+func (st *Stack) sameFrames(raw []byte) bool {
+	for _, f := range st.Frames {
+		if len(raw) < 2+len(f) {
+			return false
+		}
+		n := int(binary.LittleEndian.Uint16(raw))
+		if n != len(f) || string(raw[2:2+n]) != f {
+			return false
+		}
+		raw = raw[2+n:]
+	}
+	return len(raw) == 0
+}
+
 // intern makes the frames of a new stack share the names already held by the store's other stacks: one copy
 // of each name, and merging the stacks of many requests compares names that are mostly the same string, which
 // Go tells equal from their address alone.
@@ -343,7 +377,7 @@ func (s *Store) request(id uint64) *Request {
 		return r
 	}
 	r := &Request{ID: id, IntervalNs: 1_000_000, Start: now, FirstSeen: now, LastSeen: now,
-		stacks: make(map[string]*Stack), calls: make(map[string]*protocol.CallStat),
+		stackIndex: make(map[uint64]*Stack), calls: make(map[string]*protocol.CallStat),
 		frames: make(map[uint32]string), facts: make(map[string]string)}
 	s.requests[id] = r
 	s.order = append(s.order, id)

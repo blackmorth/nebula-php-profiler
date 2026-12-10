@@ -3,6 +3,7 @@ package profile
 import (
 	"compress/gzip"
 	"encoding/json"
+	"hash/maphash"
 	"log"
 	"os"
 	"path/filepath"
@@ -89,11 +90,11 @@ func fromSaved(s *savedRequest) *Request {
 		FirstSeen: s.FirstSeen, LastSeen: s.LastSeen, EventsDropped: s.EventsDropped,
 		// A request saved before its end will never end: its process was gone.
 		Superseded: !s.Done,
-		stacks:     make(map[string]*Stack, len(s.Stacks)), calls: s.Calls, frames: s.Frames, events: s.Events,
+		stackIndex: make(map[uint64]*Stack, len(s.Stacks)), calls: s.Calls, frames: s.Frames, events: s.Events,
 		saved: true, begun: true,
 	}
 	for _, st := range s.Stacks {
-		r.stacks[protocol.StackKey(st.Frames)] = st
+		r.addStack(st, maphash.String(stackSeed, protocol.StackKey(st.Frames)))
 		r.ticks += st.Ticks
 	}
 	for _, p := range s.Timeline {

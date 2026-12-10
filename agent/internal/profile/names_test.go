@@ -35,3 +35,40 @@ func TestViewsSurviveTheNameTableStartingAfresh(t *testing.T) {
 		t.Errorf("grouped call tree after the reset:\n got %s\nwant %s", asJSON(got), asJSON(grouped))
 	}
 }
+
+func TestSameFrames(t *testing.T) {
+	st := &Stack{Frames: []string{"{main}", "App\\Kernel::handle"}}
+	for raw, want := range map[string]bool{
+		protocol.StackKey([]string{"{main}", "App\\Kernel::handle"}):         true,
+		protocol.StackKey([]string{"{main}"}):                                false, // a prefix
+		protocol.StackKey([]string{"{main}", "App\\Kernel::handle", "more"}): false, // longer
+		protocol.StackKey([]string{"{main}", "App\\Kernel::handlE"}):         false,
+		protocol.StackKey([]string{"{main}App\\Kernel::handle"}):             false, // same bytes, other split
+		protocol.StackKey([]string{"{main}", "App\\Kernel::handle"})[:5]:     false, // truncated
+		"": false,
+	} {
+		if got := st.sameFrames([]byte(raw)); got != want {
+			t.Errorf("sameFrames(%q) = %v, want %v", raw, got, want)
+		}
+	}
+}
+
+// Two stacks of one hash (forced here) are told apart by their frames.
+func TestStacksOfOneHashStayApart(t *testing.T) {
+	r := &Request{stackIndex: map[uint64]*Stack{}}
+	a := &Stack{Frames: []string{"{main}", "a"}}
+	b := &Stack{Frames: []string{"{main}", "b"}}
+	r.addStack(a, 7)
+	r.addStack(b, 7)
+	find := func(frames []string) *Stack {
+		raw := []byte(protocol.StackKey(frames))
+		st := r.stackIndex[7]
+		for st != nil && !st.sameFrames(raw) {
+			st = st.next
+		}
+		return st
+	}
+	if find(a.Frames) != a || find(b.Frames) != b || find([]string{"{main}", "c"}) != nil || len(r.stacks) != 2 {
+		t.Error("stacks of one hash mixed up")
+	}
+}
