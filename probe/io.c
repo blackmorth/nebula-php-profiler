@@ -1,188 +1,13 @@
 #include "io.h"
+#include "watches.h"
 #include "sampler.h"
 #include "stack.h"
 #include "protocol.h"
 
-#include <ctype.h>
 #include <string.h>
-
-enum io_kind { IO_SQL = 1, IO_HTTP = 2, IO_FILE = 3, IO_CACHE = 4, IO_QUEUE = 5, IO_EXEC = 6, IO_SLEEP = 7 };
-
-/* Where the text of an event comes from. */
-enum label_source {
-    LABEL_NONE,
-    LABEL_ARG,            /* argument number `arg` */
-    LABEL_ARG_FROM_END,   /* argument number (count - 1 - arg), for an optional leading connection argument */
-    LABEL_QUERY_STRING,   /* the statement's queryString property */
-    LABEL_CURL_HANDLE,    /* curl_getinfo() of the handle in the first argument, once the call is over */
-    LABEL_COMMAND,        /* the method in capitals, then argument `arg` when it is a string: "GET user:42" */
-    LABEL_CALL,           /* the function and its first argument: "usleep(15000)" */
-};
-
-/* What observing the function means. */
-enum watch_role {
-    ROLE_CALL,            /* one event per call, lasting the call */
-    ROLE_TRANSFER_START,  /* curl_multi_add_handle: a transfer begins, its event ends when the handle is removed */
-    ROLE_TRANSFER_END,    /* curl_multi_remove_handle */
-};
-
-typedef struct {
-    const char       *scope;     /* lowercase class name, NULL for a function */
-    const char       *name;      /* lowercase */
-    const char       *display;   /* name shown in call counts */
-    uint8_t           kind;
-    enum watch_role   role;
-    enum label_source label;
-    uint32_t          arg;
-} watch;
-
-static const watch watches[] = {
-    {"pdo",          "exec",                     "PDO::exec",                   IO_SQL,  ROLE_CALL, LABEL_ARG, 0},
-    {"pdo",          "query",                    "PDO::query",                  IO_SQL,  ROLE_CALL, LABEL_ARG, 0},
-    {"pdostatement", "execute",                  "PDOStatement::execute",       IO_SQL,  ROLE_CALL, LABEL_QUERY_STRING, 0},
-    {"mysqli",       "query",                    "mysqli::query",               IO_SQL,  ROLE_CALL, LABEL_ARG, 0},
-    {"mysqli",       "real_query",               "mysqli::real_query",          IO_SQL,  ROLE_CALL, LABEL_ARG, 0},
-    {"mysqli",       "multi_query",              "mysqli::multi_query",         IO_SQL,  ROLE_CALL, LABEL_ARG, 0},
-    {"mysqli_stmt",  "execute",                  "mysqli_stmt::execute",        IO_SQL,  ROLE_CALL, LABEL_NONE, 0},
-    {NULL,           "mysqli_query",             "mysqli_query",                IO_SQL,  ROLE_CALL, LABEL_ARG, 1},
-    {NULL,           "mysqli_real_query",        "mysqli_real_query",           IO_SQL,  ROLE_CALL, LABEL_ARG, 1},
-    {NULL,           "mysqli_stmt_execute",      "mysqli_stmt_execute",         IO_SQL,  ROLE_CALL, LABEL_NONE, 0},
-    {NULL,           "pg_query",                 "pg_query",                    IO_SQL,  ROLE_CALL, LABEL_ARG_FROM_END, 0},
-    {NULL,           "pg_query_params",          "pg_query_params",             IO_SQL,  ROLE_CALL, LABEL_ARG_FROM_END, 1},
-    {NULL,           "pg_execute",               "pg_execute",                  IO_SQL,  ROLE_CALL, LABEL_ARG_FROM_END, 1},
-    {NULL,           "curl_exec",                "curl_exec",                   IO_HTTP, ROLE_CALL, LABEL_CURL_HANDLE, 0},
-    {NULL,           "curl_multi_add_handle",    "curl_multi_add_handle",       IO_HTTP, ROLE_TRANSFER_START, LABEL_NONE, 0},
-    {NULL,           "curl_multi_remove_handle", "curl_multi_remove_handle",    IO_HTTP, ROLE_TRANSFER_END, LABEL_CURL_HANDLE, 1},
-    {NULL,           "file_get_contents",        "file_get_contents",           IO_FILE, ROLE_CALL, LABEL_ARG, 0},
-    {NULL,           "file_put_contents",        "file_put_contents",           IO_FILE, ROLE_CALL, LABEL_ARG, 0},
-    /* phpredis and the memcached extension; Predis and other clients in PHP show as their socket calls. */
-    {"redis",        "get", "Redis::get", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "set", "Redis::set", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "setex", "Redis::setex", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "psetex", "Redis::psetex", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "setnx", "Redis::setnx", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "getset", "Redis::getset", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "del", "Redis::del", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "unlink", "Redis::unlink", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "exists", "Redis::exists", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "expire", "Redis::expire", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "pexpire", "Redis::pexpire", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "expireat", "Redis::expireat", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "ttl", "Redis::ttl", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "pttl", "Redis::pttl", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "persist", "Redis::persist", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "incr", "Redis::incr", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "incrby", "Redis::incrby", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "incrbyfloat", "Redis::incrbyfloat", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "decr", "Redis::decr", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "decrby", "Redis::decrby", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "append", "Redis::append", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "strlen", "Redis::strlen", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "mget", "Redis::mget", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "mset", "Redis::mset", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "msetnx", "Redis::msetnx", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "hget", "Redis::hget", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "hset", "Redis::hset", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "hsetnx", "Redis::hsetnx", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "hmget", "Redis::hmget", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "hmset", "Redis::hmset", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "hgetall", "Redis::hgetall", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "hdel", "Redis::hdel", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "hexists", "Redis::hexists", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "hincrby", "Redis::hincrby", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "hkeys", "Redis::hkeys", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "hvals", "Redis::hvals", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "hlen", "Redis::hlen", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "lpush", "Redis::lpush", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "rpush", "Redis::rpush", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "lpop", "Redis::lpop", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "rpop", "Redis::rpop", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "blpop", "Redis::blpop", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "brpop", "Redis::brpop", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "llen", "Redis::llen", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "lrange", "Redis::lrange", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "lindex", "Redis::lindex", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "lrem", "Redis::lrem", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "ltrim", "Redis::ltrim", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "sadd", "Redis::sadd", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "srem", "Redis::srem", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "smembers", "Redis::smembers", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "sismember", "Redis::sismember", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "scard", "Redis::scard", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "spop", "Redis::spop", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "srandmember", "Redis::srandmember", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "sunion", "Redis::sunion", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "sinter", "Redis::sinter", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "sdiff", "Redis::sdiff", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "zadd", "Redis::zadd", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "zrem", "Redis::zrem", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "zrange", "Redis::zrange", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "zrevrange", "Redis::zrevrange", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "zrangebyscore", "Redis::zrangebyscore", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "zrevrangebyscore", "Redis::zrevrangebyscore", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "zscore", "Redis::zscore", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "zincrby", "Redis::zincrby", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "zcard", "Redis::zcard", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "zcount", "Redis::zcount", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "zrank", "Redis::zrank", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "xadd", "Redis::xadd", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "xread", "Redis::xread", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "xreadgroup", "Redis::xreadgroup", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "xack", "Redis::xack", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "eval", "Redis::eval", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "evalsha", "Redis::evalsha", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "publish", "Redis::publish", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "keys", "Redis::keys", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "scan", "Redis::scan", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "hscan", "Redis::hscan", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "sscan", "Redis::sscan", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "zscan", "Redis::zscan", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "exec", "Redis::exec", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "flushdb", "Redis::flushdb", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "flushall", "Redis::flushall", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "info", "Redis::info", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"redis",        "ping", "Redis::ping", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"memcached",    "get", "Memcached::get", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"memcached",    "getmulti", "Memcached::getmulti", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"memcached",    "getbykey", "Memcached::getbykey", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"memcached",    "set", "Memcached::set", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"memcached",    "setmulti", "Memcached::setmulti", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"memcached",    "setbykey", "Memcached::setbykey", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"memcached",    "add", "Memcached::add", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"memcached",    "replace", "Memcached::replace", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"memcached",    "delete", "Memcached::delete", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"memcached",    "deletemulti", "Memcached::deletemulti", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"memcached",    "increment", "Memcached::increment", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"memcached",    "decrement", "Memcached::decrement", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"memcached",    "touch", "Memcached::touch", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"memcached",    "append", "Memcached::append", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"memcached",    "prepend", "Memcached::prepend", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"memcached",    "cas", "Memcached::cas", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"memcached",    "getdelayed", "Memcached::getdelayed", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"memcached",    "fetch", "Memcached::fetch", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"memcached",    "fetchall", "Memcached::fetchall", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"memcached",    "flush", "Memcached::flush", IO_CACHE, ROLE_CALL, LABEL_COMMAND, 0},
-    {"amqpexchange", "publish", "AMQPExchange::publish", IO_QUEUE, ROLE_CALL, LABEL_COMMAND, 1},
-    {"amqpqueue",    "get", "AMQPQueue::get", IO_QUEUE, ROLE_CALL, LABEL_COMMAND, 9},
-    {"amqpqueue",    "consume", "AMQPQueue::consume", IO_QUEUE, ROLE_CALL, LABEL_COMMAND, 9},
-    {"amqpqueue",    "ack", "AMQPQueue::ack", IO_QUEUE, ROLE_CALL, LABEL_COMMAND, 9},
-    {"amqpqueue",    "nack", "AMQPQueue::nack", IO_QUEUE, ROLE_CALL, LABEL_COMMAND, 9},
-    {NULL,           "proc_open", "proc_open", IO_EXEC, ROLE_CALL, LABEL_ARG, 0},
-    {NULL,           "shell_exec", "shell_exec", IO_EXEC, ROLE_CALL, LABEL_ARG, 0},
-    {NULL,           "exec", "exec", IO_EXEC, ROLE_CALL, LABEL_ARG, 0},
-    {NULL,           "system", "system", IO_EXEC, ROLE_CALL, LABEL_ARG, 0},
-    {NULL,           "passthru", "passthru", IO_EXEC, ROLE_CALL, LABEL_ARG, 0},
-    {NULL,           "popen", "popen", IO_EXEC, ROLE_CALL, LABEL_ARG, 0},
-    {NULL,           "sleep", "sleep", IO_SLEEP, ROLE_CALL, LABEL_CALL, 0},
-    {NULL,           "usleep", "usleep", IO_SLEEP, ROLE_CALL, LABEL_CALL, 0},
-    {NULL,           "time_nanosleep", "time_nanosleep", IO_SLEEP, ROLE_CALL, LABEL_CALL, 0},
-    {NULL,           "time_sleep_until", "time_sleep_until", IO_SLEEP, ROLE_CALL, LABEL_CALL, 0},
-};
-#define WATCH_COUNT (sizeof(watches) / sizeof(watches[0]))
 
 /* Events past this many in one request are only counted: a loop of a million queries must not flood the agent. */
 #define MAX_EVENTS 10000
-#define MAX_LABEL 4000
 #define MAX_EVENT_FRAMES 48
 #define MAX_OPEN 32
 
@@ -205,7 +30,7 @@ typedef struct {
 
 ZEND_TLS bool        ready;
 ZEND_TLS uint64_t    request_id;
-ZEND_TLS watch_count counts[WATCH_COUNT];
+ZEND_TLS watch_count counts[NEBULA_WATCH_COUNT];
 ZEND_TLS pending     open_calls[MAX_OPEN];
 ZEND_TLS int         open_depth;
 ZEND_TLS HashTable   transfers;    /* curl handle object id -> pending, between add and remove */
@@ -317,8 +142,8 @@ static void emit(uint8_t kind, uint64_t start_ns, uint64_t duration_ns, uint16_t
         return;
     }
     events++;
-    if (label_len > MAX_LABEL) {
-        label_len = MAX_LABEL;
+    if (label_len > NEBULA_MAX_LABEL) {
+        label_len = NEBULA_MAX_LABEL;
     }
     size_t need = 1 + 8 + 8 + 2 + 2 + label_len + 2 + 4 * (size_t)frame_count;
     if (nebula_writer_room(&events_writer) < need) {
@@ -334,133 +159,9 @@ static void emit(uint8_t kind, uint64_t start_ns, uint64_t duration_ns, uint16_t
     events_pending++;
 }
 
-static bool name_is(const zend_string *s, const char *lowercase)
-{
-    size_t len = strlen(lowercase);
-    return ZSTR_LEN(s) == len && zend_binary_strcasecmp(ZSTR_VAL(s), len, lowercase, len) == 0;
-}
-
-static const watch *watch_of(const zend_function *func)
-{
-    if (!func || func->type != ZEND_INTERNAL_FUNCTION || !func->common.function_name) {
-        return NULL;
-    }
-    const zend_class_entry *scope = func->common.scope;
-    for (size_t i = 0; i < WATCH_COUNT; i++) {
-        const watch *w = &watches[i];
-        if ((w->scope == NULL) != (scope == NULL)) {
-            continue;
-        }
-        if (scope && !name_is(scope->name, w->scope)) {
-            continue;
-        }
-        if (name_is(func->common.function_name, w->name)) {
-            return w;
-        }
-    }
-    return NULL;
-}
-
-static zend_string *string_arg(zend_execute_data *ex, uint32_t index)
-{
-    if (index >= ZEND_CALL_NUM_ARGS(ex)) {
-        return NULL;
-    }
-    zval *arg = ZEND_CALL_ARG(ex, index + 1);
-    ZVAL_DEREF(arg);
-    if (Z_TYPE_P(arg) != IS_STRING) {
-        return NULL;
-    }
-    size_t len = Z_STRLEN_P(arg) > MAX_LABEL ? MAX_LABEL : Z_STRLEN_P(arg);
-    return zend_string_init(Z_STRVAL_P(arg), len, 0);
-}
-
-static zend_string *label_at_begin(zend_execute_data *ex, const watch *w)
-{
-    switch (w->label) {
-    case LABEL_ARG:
-        return string_arg(ex, w->arg);
-    case LABEL_ARG_FROM_END: {
-        uint32_t count = ZEND_CALL_NUM_ARGS(ex);
-        return count > w->arg ? string_arg(ex, count - 1 - w->arg) : NULL;
-    }
-    case LABEL_QUERY_STRING: {
-        if (Z_TYPE(ex->This) != IS_OBJECT) {
-            return NULL;
-        }
-        zval rv;
-        zval *query = zend_read_property(Z_OBJCE(ex->This), Z_OBJ(ex->This), "queryString", sizeof("queryString") - 1, 1, &rv);
-        if (!query || Z_TYPE_P(query) != IS_STRING) {
-            return NULL;
-        }
-        size_t len = Z_STRLEN_P(query) > MAX_LABEL ? MAX_LABEL : Z_STRLEN_P(query);
-        return zend_string_init(Z_STRVAL_P(query), len, 0);
-    }
-    case LABEL_COMMAND: {
-        char command[64];
-        size_t len = 0;
-        for (const char *c = w->name; *c && len < sizeof(command) - 1; c++) {
-            command[len++] = (char)toupper((unsigned char)*c);
-        }
-        zend_string *key = string_arg(ex, w->arg);
-        zend_string *label = zend_string_alloc(len + (key ? 1 + ZSTR_LEN(key) : 0), 0);
-        memcpy(ZSTR_VAL(label), command, len);
-        if (key) {
-            ZSTR_VAL(label)[len] = ' ';
-            memcpy(ZSTR_VAL(label) + len + 1, ZSTR_VAL(key), ZSTR_LEN(key));
-            zend_string_release(key);
-        }
-        ZSTR_VAL(label)[ZSTR_LEN(label)] = '\0';
-        return label;
-    }
-    case LABEL_CALL: {
-        zval *arg = ZEND_CALL_NUM_ARGS(ex) > 0 ? ZEND_CALL_ARG(ex, 1) : NULL;
-        if (arg && (Z_TYPE_P(arg) == IS_LONG || Z_TYPE_P(arg) == IS_DOUBLE)) {
-            return Z_TYPE_P(arg) == IS_LONG ? zend_strpprintf(0, "%s(" ZEND_LONG_FMT ")", w->name, Z_LVAL_P(arg))
-                                            : zend_strpprintf(0, "%s(%.3F)", w->name, Z_DVAL_P(arg));
-        }
-        return zend_string_init(w->name, strlen(w->name), 0);
-    }
-    default:
-        return NULL;
-    }
-}
-
-/* URL and HTTP status of a curl handle, from curl_getinfo(). */
-static zend_string *curl_url(zval *handle, uint16_t *status)
-{
-    *status = 0;
-    if (Z_TYPE_P(handle) != IS_OBJECT || EG(exception)) {
-        return NULL;
-    }
-    zval function, info;
-    ZVAL_STRINGL(&function, "curl_getinfo", sizeof("curl_getinfo") - 1);
-    zend_string *url = NULL;
-    if (call_user_function(NULL, NULL, &function, &info, 1, handle) == SUCCESS && Z_TYPE(info) == IS_ARRAY) {
-        zval *value = zend_hash_str_find(Z_ARRVAL(info), "url", sizeof("url") - 1);
-        if (value && Z_TYPE_P(value) == IS_STRING) {
-            url = zend_string_copy(Z_STR_P(value));
-        }
-        value = zend_hash_str_find(Z_ARRVAL(info), "http_code", sizeof("http_code") - 1);
-        if (value && Z_TYPE_P(value) == IS_LONG) {
-            /* 0: no response at all (refused, timed out), reported like any failed call. */
-            *status = Z_LVAL_P(value) > 0 ? (uint16_t)Z_LVAL_P(value) : 1;
-        }
-    }
-    zval_ptr_dtor(&info);
-    zval_ptr_dtor(&function);
-    return url;
-}
-
-static bool is_http_url(const zend_string *s)
-{
-    return (ZSTR_LEN(s) >= 7 && zend_binary_strncasecmp(ZSTR_VAL(s), ZSTR_LEN(s), "http://", 7, 7) == 0) ||
-           (ZSTR_LEN(s) >= 8 && zend_binary_strncasecmp(ZSTR_VAL(s), ZSTR_LEN(s), "https://", 8, 8) == 0);
-}
-
 static void count_call(const watch *w, uint64_t elapsed)
 {
-    watch_count *c = &counts[w - watches];
+    watch_count *c = &counts[w - nebula_watches];
     c->calls++;
     c->wall_ns += elapsed;
     if (elapsed > c->max_ns) {
@@ -522,7 +223,7 @@ static void transfer_end(zend_execute_data *ex, const watch *w)
     }
     uint64_t elapsed = nebula_mono_ns() - p->start_ns;
     uint16_t status = 0;
-    zend_string *url = curl_url(handle, &status);
+    zend_string *url = nebula_curl_url(handle, &status);
     emit(IO_HTTP, p->start_ns, elapsed, status, url ? ZSTR_VAL(url) : "", url ? ZSTR_LEN(url) : 0, p->frames, p->frame_count);
     if (url) {
         zend_string_release(url);
@@ -554,7 +255,7 @@ static void call_begin(zend_execute_data *ex, const watch *w)
         p->start_ns = nebula_mono_ns();
         return;
     }
-    p->label = label_at_begin(ex, w);
+    p->label = nebula_watch_label(ex, w);
     if (w->label == LABEL_CURL_HANDLE) {
         zval *handle = first_object_arg(ex, 0);
         if (handle) {
@@ -597,13 +298,13 @@ static void call_end(zend_execute_data *ex, zval *return_value)
     zend_string *label = p->label;
     p->label = NULL;
     if (p->w->label == LABEL_CURL_HANDLE) {
-        label = curl_url(&p->handle, &status);
+        label = nebula_curl_url(&p->handle, &status);
     } else {
         /* A cache miss returns false too: for caches, only an exception is a failure. */
         bool returned_false = return_value && Z_TYPE_P(return_value) == IS_FALSE && kind != IO_CACHE && kind != IO_QUEUE;
         bool failed = EG(exception) || returned_false;
         status = failed ? 1 : 0;
-        if (kind == IO_FILE && label && is_http_url(label)) {
+        if (kind == IO_FILE && label && nebula_is_http_url(label)) {
             kind = IO_HTTP;
         }
     }
@@ -630,56 +331,15 @@ static void call_end(zend_execute_data *ex, zval *return_value)
  * function call slower, observed or not (+30% on a call-heavy benchmark); a wrapped handler costs nothing to
  * the other functions, and to these only a test outside profiled requests.
  */
-static zif_handler original_handlers[WATCH_COUNT];
-static zend_internal_function *wrapped_functions[WATCH_COUNT];
+static zif_handler original_handlers[NEBULA_WATCH_COUNT];
+static zend_internal_function *wrapped_functions[NEBULA_WATCH_COUNT];
 static zend_result (*next_post_startup)(void);
-
-/*
- * The watch of a wrapped function, found on each of its calls, profiled or not: by the addresses of its name
- * and class in an open-addressing table built once, rather than by comparing names with the 139 watches. The
- * copy of a method in a PHP subclass keeps the interned name and the internal class of the original.
- */
-#define WATCH_INDEX_SIZE 512 /* a power of two, over twice WATCH_COUNT */
-typedef struct {
-    const zend_string      *name;
-    const zend_class_entry *scope;
-    uint16_t                watch;  /* index in watches + 1, 0 for an empty slot */
-} watch_slot;
-static watch_slot watch_index[WATCH_INDEX_SIZE];
-_Static_assert(WATCH_COUNT * 2 <= WATCH_INDEX_SIZE, "watch_index must stay at most half full");
-
-static size_t watch_hash(const zend_string *name, const zend_class_entry *scope)
-{
-    uintptr_t h = ((uintptr_t)name >> 3) * 31 + ((uintptr_t)scope >> 3);
-    return (size_t)(h ^ (h >> 9)) & (WATCH_INDEX_SIZE - 1);
-}
-
-static void index_watch(const zend_internal_function *fn, size_t watch)
-{
-    size_t i = watch_hash(fn->function_name, fn->scope);
-    while (watch_index[i].watch != 0) {
-        i = (i + 1) & (WATCH_INDEX_SIZE - 1);
-    }
-    watch_index[i] = (watch_slot){fn->function_name, fn->scope, (uint16_t)(watch + 1)};
-}
-
-static const watch *indexed_watch(const zend_function *func)
-{
-    const zend_string *name = func->common.function_name;
-    const zend_class_entry *scope = func->common.scope;
-    for (size_t i = watch_hash(name, scope); watch_index[i].watch != 0; i = (i + 1) & (WATCH_INDEX_SIZE - 1)) {
-        if (watch_index[i].name == name && watch_index[i].scope == scope) {
-            return &watches[watch_index[i].watch - 1];
-        }
-    }
-    return watch_of(func);
-}
 
 static ZEND_NAMED_FUNCTION(wrapped_handler)
 {
     /* Only watched functions get this handler, so the lookup always succeeds. */
-    const watch *w = indexed_watch(execute_data->func);
-    zif_handler original = original_handlers[w - watches];
+    const watch *w = nebula_watch_lookup(execute_data->func);
+    zif_handler original = original_handlers[w - nebula_watches];
     if (!ready || !nebula_request.active) {
         original(INTERNAL_FUNCTION_PARAM_PASSTHRU);
         return;
@@ -691,29 +351,15 @@ static ZEND_NAMED_FUNCTION(wrapped_handler)
     }
 }
 
-static zend_internal_function *find_watched(const watch *w)
-{
-    HashTable *table = CG(function_table);
-    if (w->scope) {
-        zend_class_entry *ce = zend_hash_str_find_ptr(CG(class_table), w->scope, strlen(w->scope));
-        if (!ce || ce->type != ZEND_INTERNAL_CLASS) {
-            return NULL;
-        }
-        table = &ce->function_table;
-    }
-    zend_function *fn = zend_hash_str_find_ptr(table, w->name, strlen(w->name));
-    return fn && fn->type == ZEND_INTERNAL_FUNCTION ? &fn->internal_function : NULL;
-}
-
 static zend_result wrap_functions(void)
 {
-    for (size_t i = 0; i < WATCH_COUNT; i++) {
-        zend_internal_function *fn = find_watched(&watches[i]);
+    for (size_t i = 0; i < NEBULA_WATCH_COUNT; i++) {
+        zend_internal_function *fn = nebula_watch_find(&nebula_watches[i]);
         if (fn && fn->handler != wrapped_handler) {
             original_handlers[i] = fn->handler;
             wrapped_functions[i] = fn;
             fn->handler = wrapped_handler;
-            index_watch(fn, i);
+            nebula_watch_index_add(fn, i);
         }
     }
     return next_post_startup ? next_post_startup() : SUCCESS;
@@ -727,7 +373,7 @@ void nebula_io_minit(void)
 
 void nebula_io_mshutdown(void)
 {
-    for (size_t i = 0; i < WATCH_COUNT; i++) {
+    for (size_t i = 0; i < NEBULA_WATCH_COUNT; i++) {
         if (wrapped_functions[i] && wrapped_functions[i]->handler == wrapped_handler) {
             wrapped_functions[i]->handler = original_handlers[i];
         }
@@ -756,12 +402,12 @@ static void send_counts(void)
     nebula_writer_init(&w, events_buf, sizeof(events_buf), NEBULA_MSG_CALL_STATS);
     nebula_put_u64(&w, request_id);
     bool any = false;
-    for (size_t i = 0; i < WATCH_COUNT; i++) {
+    for (size_t i = 0; i < NEBULA_WATCH_COUNT; i++) {
         if (counts[i].calls == 0) {
             continue;
         }
-        size_t len = strlen(watches[i].display);
-        nebula_put_str(&w, watches[i].display, len);
+        size_t len = strlen(nebula_watches[i].display);
+        nebula_put_str(&w, nebula_watches[i].display, len);
         nebula_put_u64(&w, counts[i].calls);
         nebula_put_u64(&w, counts[i].wall_ns);
         nebula_put_u64(&w, counts[i].wall_ns);  /* self: these functions call no PHP code */
