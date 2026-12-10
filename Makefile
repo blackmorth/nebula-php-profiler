@@ -3,12 +3,13 @@ VERSION  ?= dev
 PHP      ?= 8.4
 PHPS     ?= 8.2 8.3 8.4 8.5
 
-.PHONY: help test lint probe-lint probe-test integration integration-frankenphp bench agent probe probes demo demo-down clean
+.PHONY: help test lint probe-lint probe-test probe-memcheck integration integration-frankenphp bench agent probe probes demo demo-down clean
 
 help:
 	@echo "make test          Go unit tests"
 	@echo "make lint          gofmt, go vet and staticcheck"
 	@echo "make probe-lint    cppcheck on the probe (Docker)"
+	@echo "make probe-memcheck  a profiled script under Valgrind (Docker)"
 	@echo "make probe-test    unit tests of the probe's C, with sanitizers (Docker)"
 	@echo "make integration   end-to-end tests against PHP $(PHPS) (Docker)"
 	@echo "make integration-frankenphp  end-to-end tests with FrankenPHP, classic and worker mode (Docker)"
@@ -39,6 +40,10 @@ probe-test:
 	dist/test/protocol_test
 	tests/probe-unit/run-php.sh 8.2
 	tests/probe-unit/run-php.sh 8.5
+
+# A profiled script under Valgrind, NTS and ZTS, PHP's allocator off: memory errors and leaks fail (Docker).
+probe-memcheck:
+	tests/probe-unit/memcheck.sh
 
 # cppcheck on the probe's C (Docker). The probe's build itself runs GCC's analyzer, in the integration tests.
 probe-lint:

@@ -22,12 +22,16 @@ jobs:
       - run: make agent
 
   probe:
-    name: Probe (C), static analysis and unit tests
+    name: Probe (C), static analysis, unit tests, memory
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
       - run: make probe-lint
       - run: make probe-test
+      - run: make probe-memcheck
 
   integration:
     name: PHP ${{ matrix.php }} on ${{ matrix.runner }}
