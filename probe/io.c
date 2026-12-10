@@ -601,10 +601,51 @@ static zif_handler original_handlers[WATCH_COUNT];
 static zend_internal_function *wrapped_functions[WATCH_COUNT];
 static zend_result (*next_post_startup)(void);
 
+/*
+ * The watch of a wrapped function, found on each of its calls, profiled or not: by the addresses of its name
+ * and class in an open-addressing table built once, rather than by comparing names with the 139 watches. The
+ * copy of a method in a PHP subclass keeps the interned name and the internal class of the original.
+ */
+#define WATCH_INDEX_SIZE 512 /* a power of two, over twice WATCH_COUNT */
+typedef struct {
+    const zend_string      *name;
+    const zend_class_entry *scope;
+    uint16_t                watch;  /* index in watches + 1, 0 for an empty slot */
+} watch_slot;
+static watch_slot watch_index[WATCH_INDEX_SIZE];
+_Static_assert(WATCH_COUNT * 2 <= WATCH_INDEX_SIZE, "watch_index must stay at most half full");
+
+static size_t watch_hash(const zend_string *name, const zend_class_entry *scope)
+{
+    uintptr_t h = ((uintptr_t)name >> 3) * 31 + ((uintptr_t)scope >> 3);
+    return (size_t)(h ^ (h >> 9)) & (WATCH_INDEX_SIZE - 1);
+}
+
+static void index_watch(const zend_internal_function *fn, size_t watch)
+{
+    size_t i = watch_hash(fn->function_name, fn->scope);
+    while (watch_index[i].watch != 0) {
+        i = (i + 1) & (WATCH_INDEX_SIZE - 1);
+    }
+    watch_index[i] = (watch_slot){fn->function_name, fn->scope, (uint16_t)(watch + 1)};
+}
+
+static const watch *indexed_watch(const zend_function *func)
+{
+    const zend_string *name = func->common.function_name;
+    const zend_class_entry *scope = func->common.scope;
+    for (size_t i = watch_hash(name, scope); watch_index[i].watch != 0; i = (i + 1) & (WATCH_INDEX_SIZE - 1)) {
+        if (watch_index[i].name == name && watch_index[i].scope == scope) {
+            return &watches[watch_index[i].watch - 1];
+        }
+    }
+    return watch_of(func);
+}
+
 static ZEND_NAMED_FUNCTION(wrapped_handler)
 {
     /* Only watched functions get this handler, so the lookup always succeeds. */
-    const watch *w = watch_of(execute_data->func);
+    const watch *w = indexed_watch(execute_data->func);
     zif_handler original = original_handlers[w - watches];
     if (!ready || !nebula_request.active) {
         original(INTERNAL_FUNCTION_PARAM_PASSTHRU);
@@ -639,6 +680,7 @@ static zend_result wrap_functions(void)
             original_handlers[i] = fn->handler;
             wrapped_functions[i] = fn;
             fn->handler = wrapped_handler;
+            index_watch(fn, i);
         }
     }
     return next_post_startup ? next_post_startup() : SUCCESS;
