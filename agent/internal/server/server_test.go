@@ -70,6 +70,12 @@ func TestCollapsedAndUI(t *testing.T) {
 	if body := get(t, h, "/api/collapsed").Body.String(); body != "{main};Cart::total 2000\n" {
 		t.Errorf("collapsed: %q", body)
 	}
+	if body := get(t, h, "/api/speedscope").Body.String(); !strings.Contains(body, `"name":"Cart::total"`) {
+		t.Errorf("speedscope: %q", body)
+	}
+	if rec := get(t, h, "/api/pprof"); !strings.HasPrefix(rec.Body.String(), "\x1f\x8b") || rec.Header().Get("Content-Disposition") == "" {
+		t.Errorf("pprof: not a gzipped download")
+	}
 	rec := get(t, h, "/")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Nebula") {
 		t.Errorf("ui: %d", rec.Code)

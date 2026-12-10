@@ -264,6 +264,7 @@ method, body and headers; `--json` prints the measures for other tools.
   calls, the time per call and the slowest call.
 - **Endpoints**: requests grouped by method and path, ranked by total time, with p95 and peak memory.
 - **Compare**: per-function difference between a baseline request and the current selection.
+- **Export**: the selection as a speedscope file, a pprof profile or folded stacks, to open in other tools.
 
 The address of the page follows what is on screen (`#io&request=123…`): **Copy link** puts it in the clipboard,
 and with profiles kept on disk the link stays valid after a restart of the agent. Add `&hot` to open the call
@@ -313,6 +314,8 @@ integers JavaScript represents exactly.
 | `GET /api/timeline/{id}?group=1` | samples of one request in time order, with its I/O events |
 | `GET /api/io?…` | queries, HTTP calls and file accesses: totals, groups, and the events of a single request |
 | `GET /api/collapsed?…` | folded stacks, one `frame;frame value` line per stack (microseconds) |
+| `GET /api/speedscope?…` | a [speedscope](https://www.speedscope.app) file, one profile per request, samples in time order |
+| `GET /api/pprof?…` | the selection merged in a gzipped pprof profile: wall, CPU, samples, memory (`go tool pprof`, Pyroscope, Grafana) |
 | `POST /api/reset` | forgets every request |
 
 ## Security

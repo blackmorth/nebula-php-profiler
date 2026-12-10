@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Export to speedscope (one profile per request, in time order) and pprof (wall, CPU, samples and memory, for
+  `go tool pprof`, Pyroscope and Grafana): *Export* menu, `/api/speedscope` and `/api/pprof`.
 - Agent: recommendations sum the time of every frame kind in one pass over the stacks (3.1 ms -> 0.57 ms over
   200 requests).
 - Probe: the header or cookie is compared with `nebula.trigger_key` in constant time, so the time a refused

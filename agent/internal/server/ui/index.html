@@ -15,9 +15,9 @@
   <div class="actions">
     <label class="toggle"><input type="checkbox" id="auto" checked> live</label>
     <button id="refresh" type="button">Refresh</button>
-    <details class="bookmarklet">
+    <details class="menu">
       <summary class="button" title="Profile pages from your browser, without an extension">Browser</summary>
-      <div class="bookmarklet-panel">
+      <div class="menu-panel">
         <p>Drag this button to your bookmarks bar. On a page of your site, click it: the page reloads with the
           <code>nebula_profile</code> cookie and every request of that site is profiled, until you click it again.</p>
         <p><a id="bookmarklet" class="button bookmarklet-link" href="#">Nebula profile</a></p>
@@ -25,7 +25,18 @@
       </div>
     </details>
     <button id="share" type="button" title="Copy a link to what is on screen: the view and the selected request">Copy link</button>
-    <a id="export" class="button" href="api/collapsed" download="nebula.folded" title="Folded stacks for flamegraph.pl or speedscope">Export</a>
+    <details class="menu">
+      <summary class="button" title="Download the selection for another profiler">Export</summary>
+      <div class="menu-panel">
+        <div class="export-links">
+          <a id="export-speedscope" class="button" href="api/speedscope" download>speedscope (JSON)</a>
+          <a id="export-pprof" class="button" href="api/pprof" download>pprof (go tool pprof, Pyroscope, Grafana)</a>
+          <a id="export-collapsed" class="button" href="api/collapsed" download>Folded stacks (flamegraph.pl)</a>
+        </div>
+        <p>The requests selected on the left. speedscope opens the file at <code>speedscope.app</code>, offline in
+          the browser; each request is one profile, its samples in time order.</p>
+      </div>
+    </details>
     <button id="reset" type="button" class="danger">Clear</button>
   </div>
 </header>

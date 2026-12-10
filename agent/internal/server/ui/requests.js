@@ -22,7 +22,8 @@ export async function refreshList() {
     renderEndpointFilter();
     renderRequests();
     renderScope();
-    $('#export').href = 'api/collapsed' + (scopeQuery() ? '?' + scopeQuery() : '');
+    const query = scopeQuery() ? '?' + scopeQuery() : '';
+    for (const format of ['speedscope', 'pprof', 'collapsed']) $('#export-' + format).href = 'api/' + format + query;
   }
 
   const visible = requests.filter((r) => state.scope.kind === 'request' ? r.id === state.scope.id : (!state.endpoint || r.endpoint === state.endpoint));

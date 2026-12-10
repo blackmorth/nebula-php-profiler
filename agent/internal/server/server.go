@@ -103,6 +103,22 @@ func New(store *profile.Store, version string) http.Handler {
 		}
 	})
 
+	mux.HandleFunc("GET /api/speedscope", func(w http.ResponseWriter, r *http.Request) {
+		if sel, ok := selector(w, r); ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Disposition", `attachment; filename="nebula.speedscope.json"`)
+			store.WriteSpeedscope(w, sel)
+		}
+	})
+
+	mux.HandleFunc("GET /api/pprof", func(w http.ResponseWriter, r *http.Request) {
+		if sel, ok := selector(w, r); ok {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Disposition", `attachment; filename="nebula.pb.gz"`)
+			store.WritePprof(w, sel)
+		}
+	})
+
 	mux.HandleFunc("POST /api/reset", func(w http.ResponseWriter, r *http.Request) {
 		store.Reset()
 		w.WriteHeader(http.StatusNoContent)
