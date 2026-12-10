@@ -30,4 +30,13 @@ expect "HTTP calls carry their status (file_get_contents, curl_exec, curl_multi)
 calls=$(api /api/functions | php -r '$n = array_column(json_decode(stream_get_contents(STDIN), true), "calls", "name"); echo $n["PDOStatement::execute"] ?? 0, " ", $n["curl_multi_add_handle"] ?? 0;')
 expect "the watched functions are counted" "$calls" "8 3"
 
+# Past the 10000 events a profile keeps, the others are dropped, and still counted.
+reset
+NEBULA_PROFILE=1 $php_nebula /src/tests/integration/io-limit.php
+sleep 0.3
+limit=$(api /api/io | php -r '$io = json_decode(stream_get_contents(STDIN), true); echo count($io["events"]), " ", $io["dropped"];')
+expect "past the event limit, events are dropped and counted" "$limit" "10000 2001"
+executes=$(api /api/functions | php -r 'echo array_column(json_decode(stream_get_contents(STDIN), true), "calls", "name")["PDOStatement::execute"] ?? 0;')
+expect "past the event limit, every call is counted" "$executes" 12000
+
 exit $fail
