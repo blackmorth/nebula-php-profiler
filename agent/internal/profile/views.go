@@ -3,6 +3,7 @@ package profile
 import (
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -89,32 +90,59 @@ func (s *Store) Profile(sel Selector) Profile {
 	defer s.mu.Unlock()
 	root := &Node{Name: "all"}
 	p := Profile{Tree: root}
+	// The same frames recur in every request of an endpoint: they are summed first, and each distinct path
+	// walks the tree once instead of once per request.
+	type pathSum struct {
+		ids                         []uint32
+		wallNs, cpuNs, samples, mem uint64
+		next                        *pathSum // of the same hash
+	}
+	sums := map[uint64]*pathSum{}
+	var paths []*pathSum
 	for _, r := range s.selected(sel) {
 		p.Requests++
 		p.WallNs += r.WallNs
 		p.CPUNs += r.CPUNs
 		for _, st := range r.stacks {
-			wall := st.Ticks * r.IntervalNs
-			root.WallNs += wall
-			root.CPUNs += st.CPUNs
-			root.Samples += st.Samples
-			root.MemBytes += st.MemBytes
 			ids := s.frameIDs(st)
 			if sel.GroupLibraries {
 				ids = s.groupedFrameIDs(st)
 			}
-			node := root
+			hash := uint64(len(ids))
 			for _, id := range ids {
-				node = node.childByID(id, s.nameOf[id])
-				node.WallNs += wall
-				node.CPUNs += st.CPUNs
-				node.Samples += st.Samples
-				node.MemBytes += st.MemBytes
+				hash = (hash ^ uint64(id)) * 0x100000001b3
 			}
-			node.SelfNs += wall
-			node.SelfCPUNs += st.CPUNs
-			node.SelfMemBytes += st.MemBytes
+			sum := sums[hash]
+			for sum != nil && !slices.Equal(sum.ids, ids) {
+				sum = sum.next
+			}
+			if sum == nil {
+				sum = &pathSum{ids: ids, next: sums[hash]}
+				sums[hash] = sum
+				paths = append(paths, sum)
+			}
+			sum.wallNs += st.Ticks * r.IntervalNs
+			sum.cpuNs += st.CPUNs
+			sum.samples += st.Samples
+			sum.mem += st.MemBytes
 		}
+	}
+	for _, sum := range paths {
+		root.WallNs += sum.wallNs
+		root.CPUNs += sum.cpuNs
+		root.Samples += sum.samples
+		root.MemBytes += sum.mem
+		node := root
+		for _, id := range sum.ids {
+			node = node.childByID(id, s.nameOf[id])
+			node.WallNs += sum.wallNs
+			node.CPUNs += sum.cpuNs
+			node.Samples += sum.samples
+			node.MemBytes += sum.mem
+		}
+		node.SelfNs += sum.wallNs
+		node.SelfCPUNs += sum.cpuNs
+		node.SelfMemBytes += sum.mem
 	}
 	p.SampledNs = root.WallNs
 	root.sortChildren()
