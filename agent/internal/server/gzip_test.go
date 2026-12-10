@@ -39,6 +39,7 @@ func TestAPIAnswersAreGzippedForClientsThatAcceptIt(t *testing.T) {
 
 	req = httptest.NewRequest(http.MethodPost, "/api/reset", nil)
 	req.Header.Set("Accept-Encoding", "gzip")
+	req.Header.Set(resetHeader, "reset")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if body, _ := io.ReadAll(rec.Body); rec.Code != http.StatusNoContent || len(body) != 0 {

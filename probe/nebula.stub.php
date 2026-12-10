@@ -30,6 +30,6 @@ function nebula_request_id(): ?string {}
  * Returns false, at once, when nothing is profiled, so the call can stay in production code; also false past
  * 64 different names in one profile.
  *
- * @throws ValueError when $name is empty or longer than 100 bytes, or $by is negative
+ * @throws ValueError when $name is empty or longer than 100 bytes, or $by is negative, profiled or not
  */
 function nebula_count(string $name, int $by = 1): bool {}

@@ -4,9 +4,9 @@ on:
   push:
     tags: ["v*.*.*"]
 
+# Read-only by default; the two jobs that publish get write access to what they publish, and only them.
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
   probe:
@@ -18,7 +18,7 @@ jobs:
         arch: [amd64, arm64]
         variant: [nts, zts]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: |
           image_variant=cli; suffix=""
           if [ "${{ matrix.variant }}" = zts ]; then image_variant=zts; suffix="-zts"; fi
@@ -26,7 +26,7 @@ jobs:
             --output type=local,dest=out probe
           mkdir -p dist/probe
           mv out/nebula.so dist/probe/nebula-php${{ matrix.php }}$suffix-linux-${{ matrix.arch }}.so
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: probe-${{ matrix.php }}-${{ matrix.variant }}-${{ matrix.arch }}
           path: dist/probe/*.so
@@ -35,8 +35,8 @@ jobs:
     name: Agent binaries and packages
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: agent/go.mod
       - run: make test agent VERSION=${GITHUB_REF_NAME#v}
@@ -51,23 +51,26 @@ jobs:
               VERSION=${GITHUB_REF_NAME#v} ARCH=$arch "$(go env GOPATH)/bin/nfpm" package -f packaging/nfpm.yaml -p $format -t dist/agent/
             done
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: agent
           path: dist/agent/*
 
   image:
+    permissions:
+      contents: read
+      packages: write
     name: Agent image
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         env:
           # The build record artifact is not a zip and breaks the download of all artifacts below.
           DOCKER_BUILD_RECORD_UPLOAD: false
@@ -82,17 +85,19 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/nebula-agent:latest
 
   release:
+    permissions:
+      contents: write
     name: GitHub release
     needs: [probe, agent]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: "{probe-*,agent}"
           path: artifacts
           merge-multiple: true
       - run: cd artifacts && sha256sum * > SHA256SUMS && ls -l
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: artifacts/*
           generate_release_notes: true

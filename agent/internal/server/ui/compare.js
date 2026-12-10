@@ -1,6 +1,6 @@
 // Comparing a request with a baseline: a differential flame graph, then the table per function.
 
-import { $, api, el, fmtNs, scopeQuery, scopeRequestCount, state } from './core.js';
+import { $, api, el, fmtNs, scopeQuery, state } from './core.js';
 import { ROW } from './flame.js';
 import { shortName } from './names.js';
 import { sortRows } from './tables.js';
@@ -31,7 +31,8 @@ export async function renderCompare() {
     api('api/profile?' + ['requests=' + encodeURIComponent(select.value), group].filter(Boolean).join('&')),
     api('api/profile?' + [q, group].filter(Boolean).join('&')),
   ]);
-  const n = Math.max(scopeRequestCount(), 1);
+  // The requests the agent merged: the list in the sidebar holds at most the latest 500 of them.
+  const n = Math.max(curProfile.requests, 1);
   diff = { tree: curProfile.tree, perRequest: n, baseline: pathTimes(baseProfile.tree) };
   drawDiffFlame();
   const rows = new Map();

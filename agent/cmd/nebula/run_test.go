@@ -89,3 +89,15 @@ user=demo&_token={{token}}
 		t.Errorf("the step's profile is %q, want the id the site answered", got)
 	}
 }
+
+func TestHostHeaderReachesTheSite(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, r.Host) }))
+	defer site.Close()
+	a, err := send(http.DefaultClient, outgoing{method: "GET", url: site.URL, headers: []header{{"Host", "shop.example.org"}}}, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(a.body) != "shop.example.org" {
+		t.Errorf("the site saw Host %q, want the header's", a.body)
+	}
+}

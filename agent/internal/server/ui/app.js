@@ -18,7 +18,7 @@ function init() {
   $('#refresh').addEventListener('click', () => { state.signature = ''; state.listSignature = ''; refreshList().catch(showError); });
   $('#reset').addEventListener('click', async () => {
     if (!confirm('Forget every profiled request kept by the agent?')) return;
-    await fetch('api/reset', { method: 'POST' });
+    await fetch('api/reset', { method: 'POST', headers: { 'X-Nebula-Action': 'reset' } });
     selectScope({ kind: 'all' });
   });
   $('#scope-all').addEventListener('click', () => selectScope({ kind: 'all' }));

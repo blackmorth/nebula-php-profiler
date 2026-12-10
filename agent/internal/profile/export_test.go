@@ -80,6 +80,9 @@ func TestPprofMergesTheRequests(t *testing.T) {
 	if got, want := strings.Join(p.samples, " "), "{main};App\\A::run;PDOStatement::execute=[1000000 100 1 0] {main};App\\A::run=[6000000 1000 3 0]"; got != want {
 		t.Errorf("samples:\n got %s\nwant %s", got, want)
 	}
+	if p.duration < 3*ms {
+		t.Errorf("duration %d: the span of the requests, at least their longest", p.duration)
+	}
 	if p.period != ms || p.defaultType != "wall" {
 		t.Errorf("period %d, default type %q: want 1 ms and wall", p.period, p.defaultType)
 	}
@@ -90,6 +93,7 @@ type decodedPprof struct {
 	sampleTypes []string
 	samples     []string
 	period      uint64
+	duration    uint64
 	defaultType string
 }
 
@@ -98,7 +102,7 @@ func decodePprof(t *testing.T, raw []byte) decodedPprof {
 	t.Helper()
 	var strs []string
 	var valueTypes, samples, locations, functions [][]byte
-	var period, defaultType uint64
+	var period, duration, defaultType uint64
 	for field, value := range protoFields(t, raw) {
 		switch field {
 		case 1:
@@ -111,6 +115,8 @@ func decodePprof(t *testing.T, raw []byte) decodedPprof {
 			functions = append(functions, value.bytes)
 		case 6:
 			strs = append(strs, string(value.bytes))
+		case 10:
+			duration = value.number
 		case 12:
 			period = value.number
 		case 14:
@@ -118,7 +124,7 @@ func decodePprof(t *testing.T, raw []byte) decodedPprof {
 		}
 	}
 	var p decodedPprof
-	p.period, p.defaultType = period, strs[defaultType]
+	p.period, p.duration, p.defaultType = period, duration, strs[defaultType]
 	for _, vt := range valueTypes {
 		f := protoMessage(t, vt)
 		p.sampleTypes = append(p.sampleTypes, strs[f[1][0].number]+"/"+strs[f[2][0].number])

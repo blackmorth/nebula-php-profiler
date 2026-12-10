@@ -119,17 +119,23 @@ var pprofSampleTypes = [pprofValues][2]string{
 func (s *Store) WritePprof(w io.Writer, sel Selector) error {
 	s.mu.Lock()
 	var paths pathSums
+	// The period is the sampling interval when the requests share one, 0 (unknown) when they do not. The duration
+	// spans the first start to the last end.
 	var intervalNs uint64
-	var start time.Time
-	var durationNs uint64
-	for _, r := range s.selected(sel) {
-		if intervalNs == 0 {
+	mixedIntervals := false
+	var start, end time.Time
+	for i, r := range s.selected(sel) {
+		if i == 0 {
 			intervalNs = r.IntervalNs
+		} else if r.IntervalNs != intervalNs {
+			mixedIntervals = true
 		}
 		if start.IsZero() || r.Start.Before(start) {
 			start = r.Start
 		}
-		durationNs += r.WallNs
+		if finish := r.Start.Add(time.Duration(r.WallNs)); finish.After(end) {
+			end = finish
+		}
 		for _, st := range r.stacks {
 			ids := s.frameIDs(st)
 			paths.add(ids, st.idsHash, st.Ticks*r.IntervalNs, st.CPUNs, st.Samples, st.MemBytes)
@@ -137,6 +143,13 @@ func (s *Store) WritePprof(w io.Writer, sel Selector) error {
 	}
 	names := s.nameOf
 	s.mu.Unlock()
+	if mixedIntervals {
+		intervalNs = 0
+	}
+	var durationNs uint64
+	if end.After(start) {
+		durationNs = uint64(end.Sub(start))
+	}
 
 	var b pprofBuilder
 	b.str("") // index 0 is the empty string, by definition

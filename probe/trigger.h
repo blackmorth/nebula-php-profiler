@@ -24,4 +24,10 @@ bool nebula_trigger_wanted(const char *value, const char *key);
  */
 const char *nebula_cookie_value(const char *cookies, const char *name, size_t *len);
 
+/*
+ * Decodes the %XX escapes of a cookie value in place and returns its new length; '+' stays '+'. The bookmarklet
+ * escapes the trigger key (encodeURIComponent), whose base64 characters (+ / =) would otherwise not match.
+ */
+size_t nebula_percent_decode(char *value, size_t len);
+
 #endif

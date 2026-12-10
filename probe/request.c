@@ -109,7 +109,11 @@ static char *trigger_cookie(void)
     }
     size_t len;
     const char *value = nebula_cookie_value(cookies, "nebula_profile", &len);
-    char *found = value ? estrndup(value, len) : NULL;
+    char *found = NULL;
+    if (value) {
+        found = estrndup(value, len);
+        found[nebula_percent_decode(found, len)] = '\0';
+    }
     efree(cookies);
     return found;
 }

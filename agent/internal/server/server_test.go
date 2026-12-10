@@ -96,6 +96,13 @@ func TestResetRefusesCrossSiteRequests(t *testing.T) {
 	}
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/reset", nil))
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("a reset without the interface's header, as a form of another page sends it: %d", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/api/reset", nil)
+	req.Header.Set("X-Nebula-Action", "reset")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNoContent {
 		t.Errorf("reset: %d", rec.Code)
 	}
@@ -128,5 +135,27 @@ func TestIOEndpoint(t *testing.T) {
 	var report profile.IOReport
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &report) != nil || report.Events == nil {
 		t.Errorf("GET /api/io: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRequireKnownHostRefusesRebindedNames(t *testing.T) {
+	h := RequireKnownHost(testServer(t), []string{"nebula.example.org"})
+	for host, want := range map[string]int{
+		"127.0.0.1:8082":         http.StatusOK,
+		"[::1]:8082":             http.StatusOK,
+		"localhost:8082":         http.StatusOK,
+		"app.localhost":          http.StatusOK,
+		"10.0.0.5:8082":          http.StatusOK, // published from a container
+		"Nebula.Example.org":     http.StatusOK,
+		"attacker.example.com":   http.StatusMisdirectedRequest,
+		"localhost.attacker.com": http.StatusMisdirectedRequest,
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/requests", nil)
+		req.Host = host
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("Host %s: %d, want %d", host, rec.Code, want)
+		}
 	}
 }

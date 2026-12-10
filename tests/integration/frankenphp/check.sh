@@ -13,7 +13,7 @@ sleep 0.5
 frankenphp version | cut -d' ' -f1-4
 
 api() { php -r 'echo file_get_contents("http://127.0.0.1:8082" . $argv[1]);' "$1"; }
-reset() { php -r 'file_get_contents("http://127.0.0.1:8082/api/reset", false, stream_context_create(["http" => ["method" => "POST"]]));'; }
+reset() { php -r 'file_get_contents("http://127.0.0.1:8082/api/reset", false, stream_context_create(["http" => ["method" => "POST", "header" => "X-Nebula-Action: reset"]]));'; }
 get() { php -r '$c = stream_context_create(["http" => ["header" => $argv[2], "ignore_errors" => true]]); file_get_contents($argv[1], false, $c);' "$1" "$2"; }
 summary() { api /api/requests | php -r '$r = json_decode(stream_get_contents(STDIN), true); usort($r, fn ($a, $b) => strcmp($a["endpoint"], $b["endpoint"]));
     echo implode(" ", array_map(fn ($q) => $q["endpoint"] . "=" . $q["status"] . ":" . $q["state"], $r));'; }

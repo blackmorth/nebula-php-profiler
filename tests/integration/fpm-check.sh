@@ -13,7 +13,7 @@ pm.max_children = 4
 user = root
 group = root
 CONF
-php -r 'file_get_contents("http://127.0.0.1:8082/api/reset", false, stream_context_create(["http" => ["method" => "POST"]]));'
+php -r 'file_get_contents("http://127.0.0.1:8082/api/reset", false, stream_context_create(["http" => ["method" => "POST", "header" => "X-Nebula-Action: reset"]]));'
 # Loaded like a conf.d file would; php_admin_value cannot set the INI of an extension it loads itself.
 php-fpm -R -y /tmp/fpm.conf -d extension=/tmp/probe/modules/nebula.so -d nebula.socket_path=/tmp/nebula.sock &
 fpm=$!
@@ -39,7 +39,7 @@ exit($ok ? 0 : 1);'
 # call_stats under FPM: a worker leaves the functions of a request that is not profiled unobserved, and must still
 # count them in the next request it profiles (the engine asks again in every request). opcache keeps the
 # compiled functions across the two requests.
-php -r 'file_get_contents("http://127.0.0.1:8082/api/reset", false, stream_context_create(["http" => ["method" => "POST"]]));'
+php -r 'file_get_contents("http://127.0.0.1:8082/api/reset", false, stream_context_create(["http" => ["method" => "POST", "header" => "X-Nebula-Action: reset"]]));'
 sed -i 's/pm.max_children = 4/pm.max_children = 1/' /tmp/fpm.conf
 opcache="-d zend_extension=opcache"
 php -m | grep -q 'Zend OPcache' && opcache="" # built in since PHP 8.5

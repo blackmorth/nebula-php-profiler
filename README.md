@@ -251,6 +251,7 @@ method, body and headers; `--json` prints the measures for other tools.
 | `-data-dir` | empty, `/var/lib/nebula` in the package and the image | where finished profiles are saved and reloaded at start (`NEBULA_DATA_DIR`); empty keeps them in memory only |
 | `-app-namespace` | `App` | root namespaces of your code, comma-separated (`NEBULA_APP_NAMESPACE`): never folded, coloured green, named as the origin of queries |
 | `-ui-password` | empty | protects the interface and API (user `nebula`); prefer `NEBULA_UI_PASSWORD`, invisible in `ps` |
+| `-allowed-host` | empty | host names the interface answers to besides `localhost` and IP addresses, comma-separated (`NEBULA_ALLOWED_HOST`): the name of a reverse proxy in front of it |
 
 ### Scenarios
 
@@ -312,8 +313,9 @@ nebula run --assert .nebula.yaml --var base=http://127.0.0.1:8000 -n 3 login.htt
   all sampled, and the memory allocated while each ran; with `nebula.call_stats=1`, also the exact number of
   calls, the time per call and the slowest call.
 - **Endpoints**: requests grouped by method and path, ranked by total time, with p95, peak memory, the trend of
-  the latest requests and how much slower or faster the newer half is than the older (from 10 requests). With
-  `nebula.sample_rate` in production and profiles kept on disk, it follows each page over days.
+  the latest requests and how much slower or faster the newer half is than the older (from 10 requests). The
+  agent keeps `-max-requests` profiles in all (500), shared by every endpoint: with `nebula.sample_rate` in
+  production, that is the latest hours of a busy site; raise it to follow pages over longer.
 - **Compare**: a differential flame graph, the current selection coloured by how each call path changed since a
   baseline request (red slower, blue faster), then the difference per function.
 - **Export**: the selection as a speedscope file, a pprof profile or folded stacks, to open in other tools.
@@ -368,13 +370,18 @@ integers JavaScript represents exactly.
 | `GET /api/collapsed?…` | folded stacks, one `frame;frame value` line per stack (microseconds) |
 | `GET /api/speedscope?…` | a [speedscope](https://www.speedscope.app) file, one profile per request, samples in time order |
 | `GET /api/pprof?…` | the selection merged in a gzipped pprof profile: wall, CPU, samples, memory (`go tool pprof`, Pyroscope, Grafana) |
-| `POST /api/reset` | forgets every request |
+| `POST /api/reset` | forgets every request; needs the header `X-Nebula-Action: reset` |
 
 ## Security
 
 - The agent listens on `127.0.0.1` only. Reach a remote one through an SSH tunnel:
   `ssh -L 8082:127.0.0.1:8082 server`. Profiles reveal code paths, URLs and SQL: do not expose the port
   without `-ui-password` (and HTTPS in front, since basic authentication sends the password in clear).
+- Loopback is not private: every user of the server, and any code on it that can be made to fetch a URL (an
+  SSRF flaw in an application), can read `http://127.0.0.1:8082`. On a shared server, set `-ui-password`.
+- The interface answers only to `localhost` and IP addresses, which stops a web page from reading it through
+  DNS rebinding; behind a reverse proxy with a name, give that name to `-allowed-host`. Clearing the profiles
+  needs a header that only the interface sends.
 - SQL is recorded as PHP sends it: with prepared statements (Doctrine, PDO placeholders) values stay out of
   the profile, but a query built by concatenation carries its values. `nebula.io_events=0` turns events off.
 - Set `nebula.trigger_key` in production.
@@ -386,6 +393,9 @@ integers JavaScript represents exactly.
 - Thread-safe builds are tested with FrankenPHP (classic and worker mode); Apache's worker MPM should work the
   same way but is not part of the tests.
 - Linux only (Unix datagram sockets, `clock_nanosleep`).
+- Under PHP's JIT in any mode but `tracing` (`opcache.jit=function`, or a number whose third digit is not 5),
+  the probe takes no samples: PHP resumes the code wrongly after the interrupt that sampling raises. Queries,
+  HTTP calls and counters are still recorded, and the interface says why the call stacks are missing.
 - Stacks deeper than 128 frames keep the 128 closest to the work, under a `[truncated]` root.
 - Recursion is counted once per stack in inclusive times; call counts (`call_stats`) count every call.
 - Time inside a blocking call (a long `sleep`, a query) is recorded when the call returns, charged to the

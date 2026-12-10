@@ -21,9 +21,11 @@ agent=1
 probe=1
 dry_run=0
 
-say()  { printf '\033[1m==>\033[0m %s\n' "$*"; }
-warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
-die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+# Colours only on a terminal: piped into a log, escape codes are noise.
+if [ -t 1 ]; then bold='\033[1m' yellow='\033[33m' red='\033[31m' plain='\033[0m'; else bold='' yellow='' red='' plain=''; fi
+say()  { printf "${bold}==>${plain} %s\n" "$*"; }
+warn() { printf "${yellow}warning:${plain} %s\n" "$*" >&2; }
+die()  { printf "${red}error:${plain} %s\n" "$*" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -193,8 +195,12 @@ say "Done"
 if [ -n "$reload_hints" ]; then
     printf 'Reload PHP-FPM so that its workers load the extension:%b\n' "$reload_hints"
 fi
-cat <<EOF
-Profile a request:   curl -H 'X-Nebula-Profile: 1' https://your-site/slow-page
-Profile a script:    NEBULA_PROFILE=1 php script.php
-Open the interface:  http://127.0.0.1:8082   (from another machine: ssh -L 8082:127.0.0.1:8082 this-server)
-EOF
+if [ "$probe" = 1 ]; then
+    echo "Profile a request:   curl -H 'X-Nebula-Profile: 1' https://your-site/slow-page"
+    echo "Profile a script:    NEBULA_PROFILE=1 php script.php"
+fi
+if [ "$agent" = 1 ]; then
+    echo "Open the interface:  http://127.0.0.1:8082   (from another machine: ssh -L 8082:127.0.0.1:8082 this-server)"
+else
+    echo "Open the interface of the agent this extension writes to (in a container: the port it publishes)."
+fi

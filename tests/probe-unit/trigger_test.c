@@ -85,8 +85,31 @@ static void test_cookie_header(void)
     CHECK(nebula_cookie_value(NULL, "nebula_profile", &len) == NULL);
 }
 
+static size_t decode(char *buf, const char *text)
+{
+    strcpy(buf, text);
+    size_t len = nebula_percent_decode(buf, strlen(buf));
+    buf[len] = '\0';
+    return len;
+}
+
+/* The bookmarklet escapes the key: a base64 key must match once decoded, a raw one must stay as it is. */
+static void test_cookie_values_are_percent_decoded(void)
+{
+    char buf[64];
+    CHECK(decode(buf, "k%2By%2F9%3D") == 6 && strcmp(buf, "k+y/9=") == 0);
+    CHECK(decode(buf, "k+y/9=") == 6 && strcmp(buf, "k+y/9=") == 0);
+    CHECK(decode(buf, "%41%62c") == 3 && strcmp(buf, "Abc") == 0);
+    /* Not an escape: kept. */
+    CHECK(decode(buf, "100%") == 4 && strcmp(buf, "100%") == 0);
+    CHECK(decode(buf, "a%4") == 3 && strcmp(buf, "a%4") == 0);
+    CHECK(decode(buf, "%zz") == 3 && strcmp(buf, "%zz") == 0);
+    CHECK(decode(buf, "") == 0);
+}
+
 int main(void)
 {
+    test_cookie_values_are_percent_decoded();
     test_flags();
     test_without_a_key_any_set_flag_profiles();
     test_with_a_key_only_the_key_profiles();

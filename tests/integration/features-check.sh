@@ -4,7 +4,7 @@
 set -eu
 ext="-d extension=/tmp/probe/modules/nebula.so -d nebula.socket_path=/tmp/nebula.sock"
 api() { php -r 'echo file_get_contents("http://127.0.0.1:8082" . $argv[1]);' "$1"; }
-reset() { php -r 'file_get_contents("http://127.0.0.1:8082/api/reset", false, stream_context_create(["http" => ["method" => "POST"]]));'; }
+reset() { php -r 'file_get_contents("http://127.0.0.1:8082/api/reset", false, stream_context_create(["http" => ["method" => "POST", "header" => "X-Nebula-Action: reset"]]));'; }
 json() { php -r '$d = json_decode(stream_get_contents(STDIN), true); echo eval("return " . $argv[1] . ";");' "$1"; }
 fail=0
 expect() { if [ "$2" = "$3" ]; then echo "  ok   $1"; else echo "  FAIL $1 (got $2, want $3)"; fail=1; fi; }
@@ -19,7 +19,25 @@ expect "memory is charged to the code that allocates" "$(api /api/functions | js
 expect "the timeline has the samples in order" "$(api "/api/timeline/$id" | json 'count($d["samples"]) > 10 && $d["samples"][1]["offset_ns"] >= $d["samples"][0]["offset_ns"] ? "yes" : "no"')" yes
 expect "the application's counters add up" "$(api "/api/requests/$id" | json 'json_encode($d["metrics"])')" '{"emails.sent":3,"products":40,"refused":1}'
 expect "nebula_count() without a profile returns false" "$(php $ext -r 'var_dump(nebula_count("a"));')" "bool(false)"
+expect "a bad counter name fails without a profile too" "$(php $ext -r 'try { nebula_count(str_repeat("n", 101)); echo "no error"; } catch (ValueError) { echo "refused"; }')" refused
 expect "the sleeps are recommended away" "$(api /api/recommendations | json 'in_array("sleep", array_column($d, "id")) ? "yes" : "no"')" yes
+
+# PHP's JIT in function mode breaks under engine interrupts (probe/jit.h): no samples there, right results.
+opcache=$(php -m | grep -qi 'zend opcache' || echo "-d zend_extension=opcache")
+jit="$opcache -d opcache.enable_cli=1 -d opcache.jit_buffer_size=32M"
+loop='function w() { $s = 0; for ($i = 0; $i < 3000000; $i++) { $s += $i % 7; } return $s; } echo w();'
+for mode in function tracing; do
+    reset
+    expect "opcache.jit=$mode: the profiled code computes the right result" "$(NEBULA_PROFILE=1 php $ext $jit -d opcache.jit=$mode -r "$loop" 2>&1 | head -c 200)" 8999994
+    sleep 0.3
+    samples=$(api /api/requests | json '$d[0]["samples"] > 0 ? "samples" : "none"')
+    explained=$(api /api/recommendations | json 'in_array("jit-no-samples", array_column($d, "id")) ? "explained" : "silent"')
+    if [ "$mode" = function ]; then
+        expect "opcache.jit=function: no samples, and the interface says why" "$samples $explained" "none explained"
+    else
+        expect "opcache.jit=tracing: samples as usual" "$samples $explained" "samples silent"
+    fi
+done
 
 php $ext -d nebula.trigger_key=s3cret -S 127.0.0.1:8098 /src/tests/integration/features-web.php >/dev/null 2>&1 &
 server=$!
@@ -32,6 +50,7 @@ expect "a profiled request answers with its id" "$([ -n "$via_header" ] && echo 
 expect "nebula_request_id() returns the same id" "$(curl -s -H 'X-Nebula-Profile: s3cret' http://127.0.0.1:8098/page | grep -c '^[0-9]*$')" 1
 expect "the nebula_profile cookie triggers a profile" "$(header -H 'Cookie: theme=dark; nebula_profile=s3cret' | grep -c .)" 1
 expect "a cookie with the wrong key does not" "$(header -H 'Cookie: nebula_profile=1')" ""
+expect "an escaped cookie, as the bookmarklet sets it, triggers a profile" "$(header -H 'Cookie: nebula_profile=s3%63ret' | grep -c .)" 1
 
 printf '"GET /page":\n  wall: < 10s\n  sql.count: 0\n  sleep.count: 1\n  loops: 0\n  metrics[pages.rendered]: 1\n' > /tmp/pass.yaml
 printf '"*":\n  wall: < 1ms\n' > /tmp/fail.yaml

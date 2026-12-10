@@ -60,6 +60,10 @@ func send(c *http.Client, o outgoing, key string, keepBody bool) (answer, error)
 	}
 	req.Header.Set("User-Agent", "nebula/"+version)
 	for _, h := range o.headers {
+		if strings.EqualFold(h.name, "Host") {
+			req.Host = h.value // Go sends req.Host and ignores a Host header: an IP and the site's name behind it
+			continue
+		}
 		req.Header.Set(h.name, h.value)
 	}
 	res, err := c.Do(req)

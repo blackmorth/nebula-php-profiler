@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+Fixes from an audit of 1.6.0.
+
+- Probe: under PHP's JIT in any mode but tracing (`opcache.jit=function`, `1205`, `1235`...), a profiled request
+  could compute wrong results or loop on "Undefined variable" warnings: PHP resumes the code wrongly after an
+  engine interrupt (a PHP bug, reproduced without Nebula). The probe takes no samples there; queries, HTTP
+  calls and counters are still recorded, and a recommendation says why the call stacks are missing.
+- Agent: the interface answers only to `localhost`, IP addresses and the names given to the new `-allowed-host`,
+  so that a web page cannot read the profiles through DNS rebinding. Behind a reverse proxy with a name, add
+  that name.
+- Agent: clearing the profiles (`POST /api/reset`) needs the header `X-Nebula-Action: reset`, which only the
+  interface sends: a page on another port of localhost, or in a browser without `Sec-Fetch-Site`, could clear them.
+- `nebula_count()` checks the name whether or not a profile runs: a name over 100 bytes threw only in the
+  profiled requests, so only in production with `nebula.sample_rate`.
+- The bookmarklet's cookie works with a trigger key holding `+`, `/` or `=` (a base64 key): the probe decodes
+  the cookie's `%XX` escapes.
+- `nebula run`: a `Host:` header in a `.http` file is sent (Go dropped it), to reach a site by IP.
+- Compare: per-request times divide by the requests the agent merged, not by the 500 the list shows.
+- pprof export: the period is left out when the requests were sampled at different intervals, and the duration
+  spans the requests instead of adding them up.
+- `nebula curl --json` prints `"results": []` without budgets; 1.6.0 changed it from `null` without saying so.
+- Built with Go 1.27.5 (1.6.0 was built with Go 1.24, no longer maintained); release workflow actions pinned
+  to commits, write permissions given only to the jobs that publish; a fuzz test of the datagram decoder.
+- install.sh: colours only on a terminal, and no hint about the agent's interface with `--probe-only`.
+
 ## 1.6.0
 
 What other profilers offer: exports, a differential flame graph, scenarios, your own counters, trends.

@@ -141,6 +141,12 @@ func (f *findings) phpSettings() {
 			Detail: "With opcache.validate_timestamps=1 and revalidate_freq=0, each included file costs a stat() call. Expected in development, wasted in production.",
 			Fix:    "In production: opcache.validate_timestamps=0, and reload PHP-FPM when deploying (or revalidate_freq=60)."})
 	}
+	if strings.HasPrefix(facts["samples"], "off: opcache.jit") {
+		f.add(Recommendation{ID: "jit-no-samples", Severity: SeverityHigh,
+			Title:  "No call stacks: the JIT runs in mode opcache.jit=" + facts["opcache.jit"],
+			Detail: "In every mode but tracing, PHP's JIT resumes the code wrongly after an engine interrupt (wrong results, endless warnings), and sampling raises one every interval: the probe takes no samples there. Queries, HTTP calls and counters are still recorded.",
+			Fix:    "opcache.jit=tracing (the usual mode), or opcache.jit=disable while profiling."})
+	}
 	if mode, ok := facts["xdebug.mode"]; ok && mode != "off" {
 		f.add(Recommendation{ID: "xdebug", Severity: SeverityHigh, Title: "Xdebug is loaded (mode " + mode + ")",
 			Detail: "Xdebug slows every request, debugged or not, and distorts the profile: functions look slower than they are.",

@@ -3,7 +3,7 @@
 set -eu
 php_nebula="php -d extension=/tmp/probe/modules/nebula.so -d nebula.socket_path=/tmp/nebula.sock"
 api() { php -r 'echo json_encode(json_decode(file_get_contents("http://127.0.0.1:8082" . $argv[1]), true));' "$1"; }
-reset() { php -r 'file_get_contents("http://127.0.0.1:8082/api/reset", false, stream_context_create(["http" => ["method" => "POST"]]));'; }
+reset() { php -r 'file_get_contents("http://127.0.0.1:8082/api/reset", false, stream_context_create(["http" => ["method" => "POST", "header" => "X-Nebula-Action: reset"]]));'; }
 fail=0
 expect() { if [ "$2" = "$3" ]; then echo "  ok   $1"; else echo "  FAIL $1 (got $2, want $3)"; fail=1; fi; }
 

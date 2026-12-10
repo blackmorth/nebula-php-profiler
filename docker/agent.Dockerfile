@@ -1,6 +1,6 @@
 # Agent image, multi-architecture without emulation: Go cross-compiles on the build platform.
 #   docker build -f docker/agent.Dockerfile -t nebula-agent .
-FROM --platform=$BUILDPLATFORM golang:1.25 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27 AS build
 ARG TARGETOS TARGETARCH VERSION=dev
 WORKDIR /src
 COPY agent/ ./

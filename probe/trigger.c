@@ -46,3 +46,36 @@ const char *nebula_cookie_value(const char *cookies, const char *name, size_t *l
     }
     return NULL;
 }
+
+static int hex_digit(char c)
+{
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+size_t nebula_percent_decode(char *value, size_t len)
+{
+    size_t out = 0;
+    for (size_t i = 0; i < len; i++) {
+        int high = -1, low = -1;
+        if (value[i] == '%' && i + 2 < len) {
+            high = hex_digit(value[i + 1]);
+            low = hex_digit(value[i + 2]);
+        }
+        if (high >= 0 && low >= 0) {
+            value[out++] = (char)(high << 4 | low);
+            i += 2;
+        } else {
+            value[out++] = value[i];
+        }
+    }
+    return out;
+}

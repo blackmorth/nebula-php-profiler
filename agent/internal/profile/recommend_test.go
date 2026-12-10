@@ -69,3 +69,20 @@ func TestMemoryIsChargedToTheStackThatAllocated(t *testing.T) {
 		t.Errorf("timeline: %+v", tl)
 	}
 }
+
+func TestNoSamplesUnderAnUnsafeJITIsExplained(t *testing.T) {
+	s := NewStore(10)
+	s.Apply(&protocol.RequestBegin{RequestID: 1, SAPI: "fpm-fcgi", Method: "GET", URI: "/", IntervalNs: 1_000_000})
+	s.Apply(&protocol.Facts{RequestID: 1, Entries: []protocol.Fact{
+		{Key: "samples", Value: "off: opcache.jit"}, {Key: "opcache", Value: "on"}, {Key: "opcache.jit", Value: "function"}}})
+	s.Apply(&protocol.RequestEnd{RequestID: 1, WallNs: 10_000_000})
+	for _, r := range s.Recommendations(Selector{}) {
+		if r.ID == "jit-no-samples" {
+			if !strings.Contains(r.Title, "opcache.jit=function") {
+				t.Errorf("title: %q", r.Title)
+			}
+			return
+		}
+	}
+	t.Error("a profile without samples under the function JIT must say why")
+}

@@ -234,7 +234,7 @@ func (r *reader) str() string {
 	return ""
 }
 
-// Decode turns one datagram into a *RequestBegin, *Sample, *RequestEnd or *CallStats.
+// Decode turns one datagram into one of the message types above, or an error for a datagram that is not one.
 func Decode(datagram []byte) (any, error) {
 	if len(datagram) < 4 || datagram[0] != 'N' || datagram[1] != 'B' {
 		return nil, ErrNotNebula

@@ -47,6 +47,7 @@ typedef struct {
     bool              profiling;    /* a profile is running: tick */
     uint64_t          profile;      /* counts the profiles begun: the thread tells a new one even when it missed a stop */
     uint64_t          interval_ns;
+    bool              interrupts;   /* raise vm_interrupt at each tick; off, the thread only sends heartbeats */
     uint64_t          request_id;
     zend_atomic_bool *vm_interrupt; /* of the profiled PHP thread */
     atomic_uint       pending_ticks;
@@ -107,8 +108,10 @@ static void *timer_main(void *arg)
             if (t->quit || !t->profiling || t->profile != profile) {
                 break;
             }
-            atomic_fetch_add_explicit(&t->pending_ticks, 1, memory_order_relaxed);
-            zend_atomic_bool_store_ex(t->vm_interrupt, true);
+            if (t->interrupts) {
+                atomic_fetch_add_explicit(&t->pending_ticks, 1, memory_order_relaxed);
+                zend_atomic_bool_store_ex(t->vm_interrupt, true);
+            }
 
             uint64_t now = nebula_mono_ns();
             if (now >= next_heartbeat_ns) {
@@ -204,7 +207,7 @@ void nebula_sampler_mshutdown(void)
     zend_interrupt_function = previous_interrupt_function;
 }
 
-void nebula_sampler_start(uint64_t interval_ns)
+void nebula_sampler_start(uint64_t interval_ns, bool interrupts)
 {
     if (!timer) {
         timer = calloc(1, sizeof(*timer));
@@ -216,7 +219,9 @@ void nebula_sampler_start(uint64_t interval_ns)
     }
     pthread_mutex_lock(&timer->mutex);
     atomic_store(&timer->pending_ticks, 0);
-    timer->interval_ns = interval_ns;
+    /* Without samples the thread only keeps the request alive for the agent: it wakes once per heartbeat. */
+    timer->interval_ns = interrupts ? interval_ns : HEARTBEAT_NS;
+    timer->interrupts = interrupts;
     timer->request_id = nebula_request.id;
     timer->vm_interrupt = &EG(vm_interrupt);
     timer->profile++;

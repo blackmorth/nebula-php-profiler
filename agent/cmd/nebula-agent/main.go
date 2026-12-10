@@ -35,6 +35,9 @@ func main() {
 		"directory where finished profiles are saved and loaded from at start; empty keeps them in memory only")
 	uiPassword := flag.String("ui-password", "", "password of the web interface and API (user nebula), "+
 		"for an interface reachable by others; NEBULA_UI_PASSWORD also sets it, without showing it in ps")
+	allowedHosts := flag.String("allowed-host", envOr("NEBULA_ALLOWED_HOST", ""),
+		"host names the interface answers to besides localhost and IP addresses, comma-separated: the name of a "+
+			"reverse proxy in front of it (refusing other names stops DNS rebinding)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 
@@ -74,7 +77,7 @@ func main() {
 		l.Close()
 		log.Fatalf("cannot listen on %s: %v", *listen, err)
 	}
-	handler := server.New(store, version)
+	handler := server.RequireKnownHost(server.New(store, version), strings.Split(*allowedHosts, ","))
 	if password != "" {
 		handler = server.RequirePassword(handler, password)
 	}

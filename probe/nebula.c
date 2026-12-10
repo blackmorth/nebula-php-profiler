@@ -23,6 +23,7 @@
 #include "io.h"
 #include "request.h"
 #include "metrics.h"
+#include "jit.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -118,18 +119,37 @@ static const char *ini_value(const char *name)
  * The settings the agent's recommendations look at: whether OPcache runs and checks files for changes, Xdebug,
  * the application environment. Sent once per profiled unit.
  */
-static void send_facts(void)
+static bool opcache_on(void)
+{
+    if (!zend_get_extension("Zend OPcache")) {
+        return false;
+    }
+    bool cli = strcmp(sapi_module.name, "cli") == 0 || strcmp(sapi_module.name, "phpdbg") == 0;
+    const char *enable = ini_value(cli ? "opcache.enable_cli" : "opcache.enable");
+    return enable && (strcmp(enable, "1") == 0 || strcasecmp(enable, "on") == 0);
+}
+
+/* Whether the samples may raise engine interrupts under the JIT in use: see jit.h. Read for every unit, since
+ * ini_set() may change opcache.jit. */
+static bool sampling_safe(void)
+{
+    return !opcache_on()
+        || nebula_jit_mode_of(ini_value("opcache.jit"), ini_value("opcache.jit_buffer_size")) != NEBULA_JIT_UNSAFE;
+}
+
+static void send_facts(bool sampling)
 {
     nebula_writer w;
     nebula_writer_init(&w, dgram, sizeof(dgram), NEBULA_MSG_FACTS);
     nebula_put_u64(&w, nebula_request.id);
     put_fact(&w, "php.version", PHP_VERSION);
-    bool cli = strcmp(sapi_module.name, "cli") == 0 || strcmp(sapi_module.name, "phpdbg") == 0;
+    if (!sampling) {
+        put_fact(&w, "samples", "off: opcache.jit");
+    }
     if (!zend_get_extension("Zend OPcache")) {
         put_fact(&w, "opcache", "missing");
     } else {
-        const char *enable = ini_value(cli ? "opcache.enable_cli" : "opcache.enable");
-        put_fact(&w, "opcache", enable && (strcmp(enable, "1") == 0 || strcasecmp(enable, "on") == 0) ? "on" : "off");
+        put_fact(&w, "opcache", opcache_on() ? "on" : "off");
         put_fact(&w, "opcache.validate_timestamps", ini_value("opcache.validate_timestamps"));
         put_fact(&w, "opcache.revalidate_freq", ini_value("opcache.revalidate_freq"));
         put_fact(&w, "opcache.jit", ini_value("opcache.jit"));
@@ -302,8 +322,9 @@ static void unit_begin(const char *unit_label)
     nebula_request.active = true;
     nebula_metrics_reset(&metrics);
 
+    bool sampling = sampling_safe();
     send_request_begin(unit_label);
-    send_facts();
+    send_facts(sampling);
     if (!unit_label) {
         expose_request_id();
     }
@@ -313,7 +334,7 @@ static void unit_begin(const char *unit_label)
     if (NEBULA_G(io_events)) {
         nebula_io_request_start();
     }
-    nebula_sampler_start(nebula_request.interval_ns);
+    nebula_sampler_start(nebula_request.interval_ns, sampling);
 }
 
 static void unit_end(void)
@@ -400,6 +421,12 @@ PHP_FUNCTION(nebula_count)
         Z_PARAM_LONG(by)
     ZEND_PARSE_PARAMETERS_END();
 
+    /* Checked whether or not a profile runs: a mistake must show in development, not only in the requests that
+     * nebula.sample_rate happens to draw in production. */
+    if (ZSTR_LEN(name) == 0 || ZSTR_LEN(name) > NEBULA_MAX_METRIC_NAME) {
+        zend_argument_value_error(1, "must be between 1 and %d bytes long", NEBULA_MAX_METRIC_NAME);
+        RETURN_THROWS();
+    }
     if (by < 0) {
         zend_argument_value_error(2, "must be greater than or equal to 0");
         RETURN_THROWS();
@@ -407,16 +434,7 @@ PHP_FUNCTION(nebula_count)
     if (!nebula_request.active) {
         RETURN_FALSE;
     }
-    switch (nebula_metrics_add(&metrics, ZSTR_VAL(name), ZSTR_LEN(name), (uint64_t)by)) {
-    case NEBULA_METRIC_ADDED:
-        RETURN_TRUE;
-    case NEBULA_METRIC_BAD_NAME:
-        zend_argument_value_error(1, "must be between 1 and %d bytes long", NEBULA_MAX_METRIC_NAME);
-        RETURN_THROWS();
-    case NEBULA_METRIC_FULL:
-        break;
-    }
-    RETURN_FALSE;
+    RETURN_BOOL(nebula_metrics_add(&metrics, ZSTR_VAL(name), ZSTR_LEN(name), (uint64_t)by) == NEBULA_METRIC_ADDED);
 }
 
 PHP_FUNCTION(nebula_stop)

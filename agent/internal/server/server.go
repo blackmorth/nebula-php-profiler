@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/json"
 	"io/fs"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -120,6 +121,12 @@ func New(store *profile.Store, version string) http.Handler {
 	})
 
 	mux.HandleFunc("POST /api/reset", func(w http.ResponseWriter, r *http.Request) {
+		// A custom header: another site's page cannot send one without a CORS preflight, which the agent never
+		// grants; Sec-Fetch-Site alone missed same-site pages (another port of localhost) and older browsers.
+		if r.Header.Get(resetHeader) != "reset" {
+			http.Error(w, "missing "+resetHeader+": reset", http.StatusForbidden)
+			return
+		}
 		store.Reset()
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -158,6 +165,34 @@ func RequirePassword(next http.Handler, password string) http.Handler {
 		if !ok || user != "nebula" || subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
 			w.Header().Set("WWW-Authenticate", `Basic realm="Nebula PHP Profiler", charset="UTF-8"`)
 			http.Error(w, "authentication required", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// resetHeader must accompany POST /api/reset, see the handler.
+const resetHeader = "X-Nebula-Action"
+
+// RequireKnownHost refuses requests whose Host is a name other than localhost or the allowed ones. Without it,
+// a web page can rebind its own domain name to 127.0.0.1 (DNS rebinding) and read the profiles from the
+// developer's browser: SQL, URLs, code paths. IP addresses are accepted, which covers 127.0.0.1, ::1 and an
+// agent published from a container; a reverse proxy with a name adds it to allowed (-allowed-host).
+func RequireKnownHost(next http.Handler, allowed []string) http.Handler {
+	known := map[string]bool{"localhost": true}
+	for _, name := range allowed {
+		if name = strings.ToLower(strings.TrimSpace(name)); name != "" {
+			known[name] = true
+		}
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := strings.ToLower(r.Host)
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		host = strings.Trim(host, "[]")
+		if net.ParseIP(host) == nil && !known[host] && !strings.HasSuffix(host, ".localhost") {
+			http.Error(w, "unknown host "+r.Host+": start the agent with -allowed-host "+host+" to serve it", http.StatusMisdirectedRequest)
 			return
 		}
 		next.ServeHTTP(w, r)
