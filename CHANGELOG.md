@@ -4,7 +4,7 @@
 
 - Agent: recommendations sum the time of every frame kind in one pass over the stacks (3.1 ms -> 0.57 ms over
   200 requests).
-- Probe: the `NEBULA_PROFILE` key given by `trigger_key` is compared in constant time, so the time a refused
+- Probe: the header or cookie is compared with `nebula.trigger_key` in constant time, so the time a refused
   request takes no longer tells how much of the key was right.
 - Development: the probe passes cppcheck and GCC's `-fanalyzer`, has C unit tests (protocol, trigger, watched
   functions, frame names and sample batches) under ASan/UBSan, and a profiled script runs under Valgrind in CI.
