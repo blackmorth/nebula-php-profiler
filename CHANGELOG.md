@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+Performance.
+
+- `call_stats=1` under PHP-FPM, Apache, CGI and the built-in server: requests that are not profiled no longer
+  run the observer's handlers; the engine asks again in each request, so a profiled request is still counted
+  in full. CLI scripts and FrankenPHP keep observing every function, for the profiles nebula_start() begins.
+- `call_stats=1`, profiled: calls are timed with the CPU's counter (TSC, or the arm64 generic timer) turned into
+  nanoseconds at the end of the request, and find their entry through a slot of the runtime cache instead of a
+  hash lookup: about 40% faster on call-heavy code.
+- The probe's socket is connected once: the kernel no longer resolves the agent's path for every datagram. It
+  reconnects when the agent restarts.
+- Agent: samples are recorded about ten times faster with one allocation each; the Functions view,
+  recommendations and call trees over many requests take a fraction of the time they did.
+
 ## 1.4.0
 
 - Recommendations: "N problems found" above each profile, the most serious first, each with what it costs and
