@@ -127,3 +127,20 @@ func BenchmarkIO(b *testing.B) {
 		s.IO(Selector{})
 	}
 }
+
+// BenchmarkLoadDir reads back 200 saved profiles, as the agent does when it starts.
+func BenchmarkLoadDir(b *testing.B) {
+	s := benchStore(b)
+	dir := b.TempDir()
+	for _, r := range s.requests {
+		if err := writeSaved(dir, toSaved(r)); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if n, err := NewStore(500).load(dir); err != nil || n != 200 {
+			b.Fatal(n, err)
+		}
+	}
+}

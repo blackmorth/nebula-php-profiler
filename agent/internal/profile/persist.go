@@ -6,7 +6,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/blackmorth/nebula-php-profiler/agent/internal/protocol"
@@ -146,14 +148,34 @@ func (s *Store) load(dir string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	// Decompressing and decoding is the cost of starting the agent: the files are read on every CPU.
+	loaded := make([]*Request, len(paths))
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < runtime.GOMAXPROCS(0); w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range next {
+				r, err := readSaved(paths[i])
+				if err != nil {
+					log.Printf("skipping %s: %v", paths[i], err)
+					continue
+				}
+				loaded[i] = r
+			}
+		}()
+	}
+	for i := range paths {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
 	var requests []*Request
-	for _, path := range paths {
-		r, err := readSaved(path)
-		if err != nil {
-			log.Printf("skipping %s: %v", path, err)
-			continue
+	for _, r := range loaded {
+		if r != nil {
+			requests = append(requests, r)
 		}
-		requests = append(requests, r)
 	}
 	sort.Slice(requests, func(i, j int) bool { return requests[i].Start.Before(requests[j].Start) })
 
