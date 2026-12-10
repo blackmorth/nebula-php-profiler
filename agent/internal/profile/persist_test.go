@@ -22,6 +22,7 @@ func TestProfilesOutliveARestart(t *testing.T) {
 	first.Apply(&protocol.Sample{RequestID: 7, Weight: 3, Frames: []string{"{main}", "App\\Controller::list"}})
 	first.Apply(&protocol.Frames{RequestID: 7, Entries: []protocol.Frame{{ID: 0, Name: "App\\Controller::list"}}})
 	first.Apply(&protocol.Events{RequestID: 7, Entries: []protocol.Event{{Kind: protocol.KindSQL, Label: "SELECT 1", Frames: []uint32{0}}}})
+	first.Apply(&protocol.Metrics{RequestID: 7, Entries: []protocol.Metric{{Name: "emails.sent", Value: 2}}})
 	first.Apply(&protocol.RequestBegin{RequestID: 8, Method: "GET", URI: "/running"})
 	first.SaveFinished()
 	if _, err := os.Stat(filepath.Join(dir, "8"+savedSuffix)); !os.IsNotExist(err) {
@@ -37,6 +38,9 @@ func TestProfilesOutliveARestart(t *testing.T) {
 	got, ok := second.Request(7)
 	if !ok || !got.Done || got.Endpoint != "GET /posts" || got.WallNs != 3_000_000 || got.Queries != 1 {
 		t.Fatalf("reloaded request: %+v (found %v)", got, ok)
+	}
+	if got.Metrics["emails.sent"] != 2 {
+		t.Errorf("reloaded counters: %v", got.Metrics)
 	}
 	if tree := second.Profile(Selector{IDs: []uint64{7}}).Tree; tree.WallNs != 3_000_000 {
 		t.Errorf("reloaded samples: tree wall %d", tree.WallNs)

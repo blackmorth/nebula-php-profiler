@@ -1,6 +1,6 @@
 #!/bin/sh
 # Wait sources (commands, sleeps), memory, timeline, settings and recommendations, the X-Nebula-Request header,
-# the nebula_profile cookie, and nebula curl with budgets.
+# the nebula_profile cookie, counters, and nebula curl and nebula run with budgets.
 set -eu
 ext="-d extension=/tmp/probe/modules/nebula.so -d nebula.socket_path=/tmp/nebula.sock"
 api() { php -r 'echo file_get_contents("http://127.0.0.1:8082" . $argv[1]);' "$1"; }
@@ -17,6 +17,8 @@ expect "commands are recorded" "$(api /api/io | json 'implode(",", array_map(fn(
 expect "sleeps are recorded with their length" "$(api /api/io | json 'implode(",", array_slice(array_map(fn($e) => $e["label"], array_filter($d["events"], fn($e) => $e["kind"] === "sleep")), 0, 2))')" "usleep(60000),usleep(60000)"
 expect "memory is charged to the code that allocates" "$(api /api/functions | json 'array_column($d, "inclusive_mem_bytes", "name")["App\\Report::build"] > 4000000 ? "yes" : "no"')" yes
 expect "the timeline has the samples in order" "$(api "/api/timeline/$id" | json 'count($d["samples"]) > 10 && $d["samples"][1]["offset_ns"] >= $d["samples"][0]["offset_ns"] ? "yes" : "no"')" yes
+expect "the application's counters add up" "$(api "/api/requests/$id" | json 'json_encode($d["metrics"])')" '{"emails.sent":3,"products":40,"refused":1}'
+expect "nebula_count() without a profile returns false" "$(php $ext -r 'var_dump(nebula_count("a"));')" "bool(false)"
 expect "the sleeps are recommended away" "$(api /api/recommendations | json 'in_array("sleep", array_column($d, "id")) ? "yes" : "no"')" yes
 
 php $ext -d nebula.trigger_key=s3cret -S 127.0.0.1:8098 /src/tests/integration/features-web.php >/dev/null 2>&1 &
@@ -31,7 +33,7 @@ expect "nebula_request_id() returns the same id" "$(curl -s -H 'X-Nebula-Profile
 expect "the nebula_profile cookie triggers a profile" "$(header -H 'Cookie: theme=dark; nebula_profile=s3cret' | grep -c .)" 1
 expect "a cookie with the wrong key does not" "$(header -H 'Cookie: nebula_profile=1')" ""
 
-printf '"GET /page":\n  wall: < 10s\n  sql.count: 0\n  sleep.count: 1\n  loops: 0\n' > /tmp/pass.yaml
+printf '"GET /page":\n  wall: < 10s\n  sql.count: 0\n  sleep.count: 1\n  loops: 0\n  metrics[pages.rendered]: 1\n' > /tmp/pass.yaml
 printf '"*":\n  wall: < 1ms\n' > /tmp/fail.yaml
 set +e
 /nebula curl --key s3cret --assert /tmp/pass.yaml http://127.0.0.1:8098/page >/tmp/curl.out 2>&1
@@ -41,6 +43,10 @@ expect "nebula curl fails a budget that is exceeded" "$?" 1
 grep -q "FAIL wall < 1ms" /tmp/curl.out || { echo "  FAIL nebula curl report:"; cat /tmp/curl.out; fail=1; }
 /nebula curl http://127.0.0.1:8098/page >/tmp/curl.out 2>&1
 expect "nebula curl reports a request that was not profiled" "$?" 2
+printf '@base = http://127.0.0.1:8098\n\n### first\n# @capture id ^([0-9]+)\nGET {{base}}/page\n\n### second\n# @noprofile\nGET {{base}}/page?after={{id}}\n' > /tmp/visit.http
+/nebula run --key s3cret --assert /tmp/pass.yaml /tmp/visit.http >/tmp/run.out 2>&1
+expect "nebula run passes a scenario within budget" "$?" 0
+grep -q "not profiled" /tmp/run.out || { echo "  FAIL nebula run report:"; cat /tmp/run.out; fail=1; }
 set -e
 
 exit $fail

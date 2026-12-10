@@ -25,6 +25,7 @@ enum nebula_msg_type {
     NEBULA_MSG_FRAMES        = 6,
     NEBULA_MSG_EVENTS        = 7,
     NEBULA_MSG_FACTS         = 8,
+    NEBULA_MSG_METRICS       = 9,
 };
 
 /* Datagrams stay well under the default Unix datagram limits. */

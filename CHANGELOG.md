@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `nebula_count('emails.sent')`: the application's own counters, shown with the request, printed by `nebula curl`
+  and bounded by budgets (`metrics[emails.sent]: <= 1`). Returns at once when nothing is profiled. A new message
+  (type 9), which older agents skip.
 - `nebula run FILE`: the requests of a `.http` scenario (VS Code REST Client, JetBrains) in order, with their
   cookies, values captured from a response (`# @capture`, a CSRF token) and budgets per request.
 - Compare: a differential flame graph, each call path of the current selection red when slower than the

@@ -187,6 +187,21 @@ While a request or job runs, the list shows it as **running** with its samples s
 was killed or crashed turns **interrupted** after three seconds without news. A child of `pcntl_fork()` does
 not carry on its parent's profile.
 
+### Your own counters
+
+`nebula_count()` counts what the application does, next to what Nebula measures: emails sent, products loaded,
+calls to a payment service.
+
+```php
+nebula_count('emails.sent');
+nebula_count('products.loaded', count($products));
+```
+
+The interface shows the counters with the request (averaged per request over a selection), `nebula curl` prints
+them, and budgets bound them: `metrics[emails.sent]: <= 1`. Without a profile in progress the function returns
+`false` at once, so the calls can stay in production code; guard them with `function_exists('nebula_count')`
+where the extension may be missing. Up to 64 names per profile, 100 bytes each.
+
 ### Performance budgets in CI
 
 `nebula` (in the agent's packages and image) sends a profiled request, waits for its profile and prints a
@@ -210,7 +225,8 @@ nebula curl --agent http://127.0.0.1:8082 --key "$NEBULA_TRIGGER_KEY" --assert .
 ```
 
 Metrics: `wall`, `cpu`, `memory`, `loops`, `<kind>.count` and `<kind>.time` for `sql`, `http`, `cache`, `queue`,
-`file`, `exec`, `sleep`, and `calls[Function]` for a function counted exactly. Times take `ns`, `us`, `ms`, `s`;
+`file`, `exec`, `sleep`, `calls[Function]` for a function counted exactly, and `metrics[name]` for a counter of
+`nebula_count()`. Times take `ns`, `us`, `ms`, `s`;
 memory `KB`, `MB`, `GB`. `-n 5` sends five requests and checks the median one; `-X`, `-d` and `-H` set the
 method, body and headers; `--json` prints the measures for other tools.
 

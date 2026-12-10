@@ -30,7 +30,7 @@ lint:
 	cd agent && go vet ./...
 	cd agent && $(STATICCHECK) ./...
 
-# Unit tests of the probe's C under AddressSanitizer and UBSan: the protocol and the trigger natively, the watch table against
+# Unit tests of the probe's C under AddressSanitizer and UBSan: the protocol, the trigger and the counters natively, the watch table against
 # PHP's headers (Docker).
 CC ?= cc
 probe-test:
@@ -41,6 +41,9 @@ probe-test:
 	$(CC) -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -fno-omit-frame-pointer \
 		-o dist/test/trigger_test tests/probe-unit/trigger_test.c probe/trigger.c
 	dist/test/trigger_test
+	$(CC) -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+		-o dist/test/metrics_test tests/probe-unit/metrics_test.c probe/metrics.c probe/protocol.c
+	dist/test/metrics_test
 	tests/probe-unit/run-php.sh 8.2
 	tests/probe-unit/run-php.sh 8.5
 

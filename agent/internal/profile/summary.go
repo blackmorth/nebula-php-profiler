@@ -3,6 +3,7 @@
 package profile
 
 import (
+	"maps"
 	"sort"
 	"strconv"
 	"time"
@@ -61,6 +62,8 @@ type Summary struct {
 	Functions     int    `json:"functions_counted"`
 	Queries       int    `json:"queries"`    // SQL events
 	HTTPCalls     int    `json:"http_calls"` // HTTP events
+	// Metrics are the application's own counters, nebula_count(); absent when it counted nothing.
+	Metrics map[string]uint64 `json:"metrics,omitempty"`
 }
 
 func summarize(r *Request, now time.Time) Summary {
@@ -73,6 +76,7 @@ func summarize(r *Request, now time.Time) Summary {
 		Start: r.Start, Done: r.Done, State: r.State(now), ElapsedNs: elapsed, Status: r.Status, WallNs: r.WallNs, CPUNs: r.CPUNs,
 		SampledWallNs: r.SampledWallNs(), PeakMemory: r.PeakMemory, Samples: r.Samples, Dropped: r.Dropped,
 		Functions: len(r.calls), Queries: r.countKind(protocol.KindSQL), HTTPCalls: r.countKind(protocol.KindHTTP),
+		Metrics: maps.Clone(r.metrics), // encoded after the store's lock is released
 	}
 }
 

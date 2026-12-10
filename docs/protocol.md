@@ -126,6 +126,18 @@ Xdebug).
 | · key | string | `php.version`, `opcache` (`on`, `off`, `missing`), `opcache.validate_timestamps`, `opcache.revalidate_freq`, `opcache.jit`, `opcache.jit_buffer_size`, `xdebug.mode`, `APP_ENV`, `APP_DEBUG` |
 | · value | string | |
 
+## 9 · metrics
+
+The application's own counters, `nebula_count()`, sent at the end of a unit that counted something, before its
+end message: the totals, each name once.
+
+| Field | Type | |
+|---|---|---|
+| request id | u64 | |
+| entries | repeated until the end of the datagram | |
+| · name | string | at most 100 bytes, 64 names per unit |
+| · value | u64 | |
+
 ## Compatibility
 
 Changing a message means a new protocol version. The agent refuses other versions and counts those datagrams
@@ -133,8 +145,8 @@ as malformed (`/api/status`), so a mismatched probe and agent show up instead of
 
 New message types are added without changing the version: an agent skips the types it does not know, so a
 newer probe still works with an older agent. Heartbeats (type 5) came in 1.1.0, frames and events (types 6 and
-7) in 1.3.0, facts (type 8) in 1.4.0.
+7) in 1.3.0, facts (type 8) in 1.4.0, metrics (type 9) in 1.6.0.
 
 The agent's socket holds few datagrams (`net.unix.max_dgram_qlen`, 10 by default): the probe never waits for
 samples and events, which are dropped and counted when the socket is full, but waits up to 2 ms to send the
-begin, facts and end of a request.
+begin, facts, metrics and end of a request.

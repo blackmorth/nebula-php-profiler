@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -42,6 +43,7 @@ type savedRequest struct {
 	Calls         map[string]*protocol.CallStat `json:"calls,omitempty"`
 	Frames        map[uint32]string             `json:"frames,omitempty"`
 	Facts         map[string]string             `json:"facts,omitempty"`
+	Metrics       map[string]uint64             `json:"metrics,omitempty"`
 	Events        []protocol.Event              `json:"events,omitempty"`
 	EventsDropped uint64                        `json:"events_dropped,omitempty"`
 	// Timeline: offset, weight and index in Stacks of each sample, in order.
@@ -74,6 +76,7 @@ func toSaved(r *Request) *savedRequest {
 	for k, v := range r.frames {
 		out.Frames[k] = v
 	}
+	out.Metrics = maps.Clone(r.metrics)
 	out.Facts = make(map[string]string, len(r.facts))
 	for k, v := range r.facts {
 		out.Facts[k] = v
@@ -109,6 +112,7 @@ func fromSaved(s *savedRequest) *Request {
 		r.frames = map[uint32]string{}
 	}
 	r.facts = s.Facts
+	r.metrics = s.Metrics
 	if r.facts == nil {
 		r.facts = map[string]string{}
 	}

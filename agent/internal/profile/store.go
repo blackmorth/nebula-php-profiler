@@ -65,9 +65,11 @@ type Request struct {
 	// TimelineTruncated: samples past maxTimelinePoints are not in the timeline.
 	TimelineTruncated bool
 
-	facts  map[string]string // settings of the PHP that ran it, see protocol.Facts
-	frames map[uint32]string // frame names the events refer to
-	events []protocol.Event  // queries, HTTP calls and file accesses, in order
+	facts map[string]string // settings of the PHP that ran it, see protocol.Facts
+	// metrics are the application's counters, nebula_count(); nil when it counted nothing.
+	metrics map[string]uint64
+	frames  map[uint32]string // frame names the events refer to
+	events  []protocol.Event  // queries, HTTP calls and file accesses, in order
 	// derived holds the fingerprint and origin of the first events, see derivedEvents.
 	derived      []eventDerived
 	derivedOfApp uint64
@@ -174,6 +176,8 @@ func (s *Store) Apply(msg any) {
 		s.applyCallStats(m)
 	case *protocol.Facts:
 		s.applyFacts(m)
+	case *protocol.Metrics:
+		s.applyMetrics(m)
 	case *protocol.Frames:
 		s.applyFrames(m)
 	case *protocol.Events:
@@ -268,6 +272,17 @@ func (s *Store) applyFacts(m *protocol.Facts) {
 	r := s.request(m.RequestID)
 	for _, f := range m.Entries {
 		r.facts[f.Key] = f.Value
+	}
+}
+
+// applyMetrics records the application's counters (type 9 messages), the totals of the request.
+func (s *Store) applyMetrics(m *protocol.Metrics) {
+	r := s.request(m.RequestID)
+	if r.metrics == nil {
+		r.metrics = make(map[string]uint64, len(m.Entries))
+	}
+	for _, e := range m.Entries {
+		r.metrics[e.Name] = e.Value
 	}
 }
 

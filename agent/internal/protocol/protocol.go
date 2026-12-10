@@ -21,6 +21,7 @@ const (
 	TypeFrames       = 6
 	TypeEvents       = 7
 	TypeFacts        = 8
+	TypeMetrics      = 9
 )
 
 // Fact is one setting of the PHP that ran a request ("opcache" = "on", "xdebug.mode" = "debug"...).
@@ -33,6 +34,18 @@ type Fact struct {
 type Facts struct {
 	RequestID uint64
 	Entries   []Fact
+}
+
+// Metric is one counter of the application, nebula_count("emails.sent").
+type Metric struct {
+	Name  string
+	Value uint64
+}
+
+// Metrics carries the application's counters, sent at the end of a request that counted something.
+type Metrics struct {
+	RequestID uint64
+	Entries   []Metric
 }
 
 // Event kinds, as in enum io_kind (probe/io.c). Kind 0 is not an event: it reports in DurationNs how many
@@ -275,6 +288,12 @@ func Decode(datagram []byte) (any, error) {
 			f.Entries = append(f.Entries, Fact{Key: r.str(), Value: r.str()})
 		}
 		msg = f
+	case TypeMetrics:
+		m := &Metrics{RequestID: r.u64()}
+		for len(r.buf) > 0 && r.err == nil {
+			m.Entries = append(m.Entries, Metric{Name: r.str(), Value: r.u64()})
+		}
+		msg = m
 	case TypeEvents:
 		e := &Events{RequestID: r.u64()}
 		for len(r.buf) > 0 && r.err == nil {

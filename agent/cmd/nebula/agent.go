@@ -167,6 +167,9 @@ func metricsOf(m measure) map[string]float64 {
 		}
 	}
 	out["loops"] = float64(loops)
+	for name, value := range m.Summary.Metrics {
+		out["metrics["+name+"]"] = float64(value)
+	}
 	for _, f := range m.Functions {
 		if f.Calls > 0 {
 			out["calls["+f.Name+"]"] = float64(f.Calls)

@@ -22,6 +22,7 @@
 #include "stack.h"
 #include "io.h"
 #include "request.h"
+#include "metrics.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -58,6 +59,8 @@ PHP_INI_END()
 /* Per PHP thread, like the request itself (see sampler.c). */
 ZEND_TLS uint32_t request_counter;
 ZEND_TLS uint8_t  dgram[NEBULA_DGRAM_MAX];
+/* The counters of nebula_count() for the profiled unit of this thread. */
+ZEND_TLS nebula_metrics metrics;
 
 /* Identifies the PHP thread: the process id without ZTS, where the main thread's id is the pid. */
 static uint32_t thread_id(void)
@@ -144,6 +147,19 @@ static void send_facts(void)
             efree(value);
         }
     }
+    nebula_transport_send_control(&w);
+}
+
+/* The counters of nebula_count(), when the application counted something. */
+static void send_metrics(void)
+{
+    if (metrics.count == 0) {
+        return;
+    }
+    nebula_writer w;
+    nebula_writer_init(&w, dgram, sizeof(dgram), NEBULA_MSG_METRICS);
+    nebula_put_u64(&w, nebula_request.id);
+    nebula_metrics_write(&metrics, &w);
     nebula_transport_send_control(&w);
 }
 
@@ -284,6 +300,7 @@ static void unit_begin(const char *unit_label)
     nebula_request.start_mono_ns = nebula_mono_ns();
     nebula_request.start_cpu_ns = nebula_cpu_ns();
     nebula_request.active = true;
+    nebula_metrics_reset(&metrics);
 
     send_request_begin(unit_label);
     send_facts();
@@ -313,6 +330,7 @@ static void unit_end(void)
     if (NEBULA_G(io_events)) {
         nebula_io_request_end(nebula_request.id);
     }
+    send_metrics();
     send_request_end();
 }
 
@@ -367,6 +385,40 @@ PHP_FUNCTION(nebula_request_id)
     RETURN_STRINGL(id, len);
 }
 
+/*
+ * nebula_count(string $name, int $by = 1): bool, adds to a counter of the application (emails sent, products
+ * loaded) in the profile in progress; false when nothing is profiled, or past NEBULA_MAX_METRICS names. Cheap
+ * enough to leave in production code: without a profile it returns at once.
+ */
+PHP_FUNCTION(nebula_count)
+{
+    zend_string *name;
+    zend_long by = 1;
+    ZEND_PARSE_PARAMETERS_START(1, 2)
+        Z_PARAM_STR(name)
+        Z_PARAM_OPTIONAL
+        Z_PARAM_LONG(by)
+    ZEND_PARSE_PARAMETERS_END();
+
+    if (by < 0) {
+        zend_argument_value_error(2, "must be greater than or equal to 0");
+        RETURN_THROWS();
+    }
+    if (!nebula_request.active) {
+        RETURN_FALSE;
+    }
+    switch (nebula_metrics_add(&metrics, ZSTR_VAL(name), ZSTR_LEN(name), (uint64_t)by)) {
+    case NEBULA_METRIC_ADDED:
+        RETURN_TRUE;
+    case NEBULA_METRIC_BAD_NAME:
+        zend_argument_value_error(1, "must be between 1 and %d bytes long", NEBULA_MAX_METRIC_NAME);
+        RETURN_THROWS();
+    case NEBULA_METRIC_FULL:
+        break;
+    }
+    RETURN_FALSE;
+}
+
 PHP_FUNCTION(nebula_stop)
 {
     ZEND_PARSE_PARAMETERS_NONE();
@@ -383,10 +435,16 @@ ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_nebula_stop, 0, 0, IS_VOID, 0)
 ZEND_END_ARG_INFO()
 
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_nebula_count, 0, 1, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, name, IS_STRING, 0)
+    ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, by, IS_LONG, 0, "1")
+ZEND_END_ARG_INFO()
+
 static const zend_function_entry nebula_functions[] = {
     PHP_FE(nebula_start, arginfo_nebula_start)
     PHP_FE(nebula_stop, arginfo_nebula_stop)
     PHP_FE(nebula_request_id, arginfo_nebula_request_id)
+    PHP_FE(nebula_count, arginfo_nebula_count)
     PHP_FE_END
 };
 

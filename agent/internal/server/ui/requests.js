@@ -69,11 +69,24 @@ function renderScope() {
   if (state.scope.kind === 'request') {
     const r = state.requests.find((x) => x.id === state.scope.id);
     scope.replaceChildren('Request ', el('strong', {}, r ? `${r.method} ${r.uri}` : state.scope.id),
-      !r ? '' : r.done ? ` · ${fmtNs(r.wall_ns)} wall · ${fmtNs(r.cpu_ns)} CPU` : ` · ${r.state} after ${fmtNs(r.elapsed_ns)}`);
+      !r ? '' : r.done ? ` · ${fmtNs(r.wall_ns)} wall · ${fmtNs(r.cpu_ns)} CPU` : ` · ${r.state} after ${fmtNs(r.elapsed_ns)}`,
+      ...counters(r ? [r] : [], ''));
   } else {
     const n = scopeRequestCount();
-    scope.replaceChildren(el('strong', {}, state.endpoint || 'All endpoints'), ` · ${n} request${n === 1 ? '' : 's'} merged`);
+    const selected = state.requests.filter((r) => !state.endpoint || r.endpoint === state.endpoint);
+    scope.replaceChildren(el('strong', {}, state.endpoint || 'All endpoints'), ` · ${n} request${n === 1 ? '' : 's'} merged`,
+      ...counters(selected, n > 1 ? ' per request' : ''));
   }
+}
+
+// counters shows the application's own counters, nebula_count(), averaged over the requests.
+function counters(requests, suffix) {
+  const sums = new Map();
+  for (const r of requests) {
+    for (const [name, value] of Object.entries(r.metrics || {})) sums.set(name, (sums.get(name) || 0) + value);
+  }
+  return [...sums].sort(([a], [b]) => a.localeCompare(b)).map(([name, sum]) =>
+    el('span', { class: 'counter', title: 'nebula_count()' + suffix }, ` · ${name} ${+(sum / requests.length).toFixed(2)}${suffix}`));
 }
 
 export function selectScope(scope) {

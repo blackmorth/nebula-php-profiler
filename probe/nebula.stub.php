@@ -23,3 +23,13 @@ function nebula_stop(): void {}
  * A profiled web request also sends it in the X-Nebula-Request response header.
  */
 function nebula_request_id(): ?string {}
+
+/**
+ * Adds $by to the counter $name of the profile in progress: emails sent, products loaded, calls to a service.
+ * The agent shows the counters with the request and budgets can bound them (metrics[emails.sent]: <= 1).
+ * Returns false, at once, when nothing is profiled, so the call can stay in production code; also false past
+ * 64 different names in one profile.
+ *
+ * @throws ValueError when $name is empty or longer than 100 bytes, or $by is negative
+ */
+function nebula_count(string $name, int $by = 1): bool {}

@@ -10,6 +10,7 @@
 //	"*":                # every endpoint
 //	  loops: 0
 //	  calls[PDOStatement::execute]: <= 30
+//	  metrics[emails.sent]: <= 1   # a counter of nebula_count(), 0 when not counted
 package assert
 
 import (
@@ -107,8 +108,10 @@ var Metrics = map[string]string{
 }
 
 func checkMetric(metric string) error {
-	if strings.HasPrefix(metric, "calls[") && strings.HasSuffix(metric, "]") && len(metric) > len("calls[]") {
-		return nil
+	for _, family := range []string{"calls[", "metrics["} {
+		if strings.HasPrefix(metric, family) && strings.HasSuffix(metric, "]") && len(metric) > len(family)+1 {
+			return nil
+		}
 	}
 	if _, ok := Metrics[metric]; !ok {
 		return fmt.Errorf("unknown metric %q", metric)

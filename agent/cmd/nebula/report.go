@@ -5,6 +5,8 @@ package main
 import (
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 
 	"github.com/blackmorth/nebula-php-profiler/agent/internal/assert"
 	"github.com/blackmorth/nebula-php-profiler/agent/internal/profile"
@@ -40,6 +42,9 @@ func printReport(w io.Writer, m measure, results []assert.Result, runs int) {
 		if n := m.Metrics[kind+".count"]; n > 0 {
 			fmt.Fprintf(w, "  %-22s %v in %s\n", kindLabel[kind], n, assert.Format("wall", m.Metrics[kind+".time"]))
 		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(m.Summary.Metrics)) {
+		fmt.Fprintf(w, "  %-22s %d\n", truncate(name, 22), m.Summary.Metrics[name])
 	}
 	for _, g := range m.IO.Groups {
 		if g.Repeated {

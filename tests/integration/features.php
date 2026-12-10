@@ -1,5 +1,6 @@
 <?php
-// Wait sources beyond SQL and HTTP, and memory, for features-check.sh: an external command, sleeps, an allocation.
+// Wait sources beyond SQL and HTTP, memory and counters, for features-check.sh: an external command, sleeps, an
+// allocation, nebula_count().
 namespace App;
 
 final class Report
@@ -22,3 +23,13 @@ final class Report
 }
 
 (new Report())->build();
+
+// The application's own counters, read back by features-check.sh.
+nebula_count('emails.sent');
+nebula_count('emails.sent', 2);
+nebula_count('products', 40);
+try {
+    nebula_count('products', -1);
+} catch (\ValueError) {
+    nebula_count('refused');
+}
