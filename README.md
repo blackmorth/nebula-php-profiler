@@ -280,12 +280,17 @@ the PHP function that made it.
 
 | Configuration | Time | |
 |---|---|---|
-| without the extension | 44.1 ms | |
-| extension loaded, request not profiled | 44.2 ms | no measurable cost |
-| profiled, 1 ms interval | 45.5 ms | +3% |
-| profiled, 10 ms interval | 44.9 ms | within noise |
-| `call_stats=1`, request not profiled | 78.7 ms | +78% on every request |
-| `call_stats=1`, profiled | 201 ms | ×4.6 |
+| without the extension | 46.0 ms | |
+| extension loaded, request not profiled | 45.4 ms | no measurable cost |
+| profiled, 1 ms interval | 46.7 ms | +2% |
+| profiled, 10 ms interval | 45.6 ms | within noise |
+| `call_stats=1`, request not profiled, CLI | 83.6 ms | +82% |
+| `call_stats=1`, request not profiled, web (FPM, Apache, built-in server) | 50.6 ms vs 36.4 ms | +39% |
+| `call_stats=1`, profiled | 133 ms | ×2.9 |
+
+Under a web SAPI the engine asks in every request which functions to observe, and a request that is not
+profiled leaves them all unobserved; what remains is the engine's own cost once an observer is registered. A
+CLI script observes every function, for the profiles `nebula_start()` may begin later.
 
 This benchmark is nothing but function calls, the worst case for `call_stats`; a typical web request spends
 most of its time elsewhere. Still, keep `call_stats` for development or a dedicated FPM pool.
