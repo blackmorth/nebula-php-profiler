@@ -65,28 +65,41 @@ type IOReport struct {
 func (s *Store) IO(sel Selector) IOReport {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Fingerprints join the name table too; it may only start afresh before the groups take its numbers.
+	if len(s.nameOf) > maxInternedNames {
+		s.resetNames()
+	}
 	requests := s.selected(sel)
 	report := IOReport{Totals: []IOTotal{}, Groups: []IOGroup{}, Events: []IOEvent{}}
-	type groupKey struct{ kind, fingerprint string }
-	type placeKey struct {
-		group  groupKey
-		origin string
+	// Fingerprints and origins are numbered in the store's name table (see derivedEvents): an event finds its
+	// group and its place with integer keys, and counts per request are stamped with the request instead of
+	// held in maps made for each request.
+	type groupKey struct {
+		kind        uint8
+		fingerprint uint32
+	}
+	type place struct {
+		runs, inRequest, request int // request: 1 + the index of the request inRequest counts
+	}
+	type groupState struct {
+		IOGroup
+		inRequest, request int
+		places             map[uint32]*place // by origin
 	}
 	totals := map[string]*IOTotal{}
-	groups := map[groupKey]*IOGroup{}
-	origins := map[groupKey]map[string]int{} // origin -> runs
-	for _, r := range requests {
+	groups := map[groupKey]*groupState{}
+	var order []*groupState
+	for n, r := range requests {
 		report.Dropped += r.EventsDropped
 		derived := s.derivedEvents(r)
-		perRequest := map[groupKey]int{} // runs in this request
-		perPlace := map[placeKey]int{}   // runs in this request from one place
+		stamp := n + 1
 		for i, e := range r.events {
 			kind := kindNames[e.Kind]
 			if kind == "" {
 				continue
 			}
-			fp, origin := derived[i].fingerprint, derived[i].origin
-			key := groupKey{kind, fp}
+			d := derived[i]
+			fp, origin := s.nameOf[d.fingerprint], s.nameOf[d.origin]
 
 			t := totals[kind]
 			if t == nil {
@@ -96,11 +109,12 @@ func (s *Store) IO(sel Selector) IOReport {
 			t.Count++
 			t.TotalNs += e.DurationNs
 
+			key := groupKey{e.Kind, d.fingerprint}
 			g := groups[key]
 			if g == nil {
-				g = &IOGroup{Kind: kind, Fingerprint: fp, Example: e.Label}
+				g = &groupState{IOGroup: IOGroup{Kind: kind, Fingerprint: fp, Example: e.Label}, places: map[uint32]*place{}}
 				groups[key] = g
-				origins[key] = map[string]int{}
+				order = append(order, g)
 			}
 			g.Count++
 			g.TotalNs += e.DurationNs
@@ -108,17 +122,25 @@ func (s *Store) IO(sel Selector) IOReport {
 			if failed(e) {
 				g.Failed++
 			}
-			if perRequest[key] == 0 {
+			if g.request != stamp {
+				g.request, g.inRequest = stamp, 0
 				g.Requests++
 			}
-			perRequest[key]++
-			g.MaxPerRequest = max(g.MaxPerRequest, perRequest[key])
-			place := placeKey{key, origin}
-			perPlace[place]++
-			if perPlace[place] >= RepeatedAt {
+			g.inRequest++
+			g.MaxPerRequest = max(g.MaxPerRequest, g.inRequest)
+			pl := g.places[d.origin]
+			if pl == nil {
+				pl = &place{}
+				g.places[d.origin] = pl
+			}
+			pl.runs++
+			if pl.request != stamp {
+				pl.request, pl.inRequest = stamp, 0
+			}
+			pl.inRequest++
+			if pl.inRequest >= RepeatedAt {
 				g.Repeated = true
 			}
-			origins[key][origin]++
 
 			if len(requests) == 1 {
 				report.Events = append(report.Events, IOEvent{
@@ -132,14 +154,15 @@ func (s *Store) IO(sel Selector) IOReport {
 		report.Totals = append(report.Totals, *t)
 	}
 	sort.Slice(report.Totals, func(i, j int) bool { return report.Totals[i].Kind > report.Totals[j].Kind })
-	for key, g := range groups {
+	for _, g := range order {
 		best := 0
-		for origin, n := range origins[key] {
-			if n > best || (n == best && origin < g.Origin) {
-				g.Origin, best = origin, n
+		for id, pl := range g.places {
+			origin := s.nameOf[id]
+			if pl.runs > best || (pl.runs == best && origin < g.Origin) {
+				g.Origin, best = origin, pl.runs
 			}
 		}
-		report.Groups = append(report.Groups, *g)
+		report.Groups = append(report.Groups, g.IOGroup)
 	}
 	sort.Slice(report.Groups, func(i, j int) bool {
 		a, b := report.Groups[i], report.Groups[j]
@@ -152,19 +175,21 @@ func (s *Store) IO(sel Selector) IOReport {
 }
 
 // eventDerived is what the I/O view works out of an event: its group and the code that made it.
-type eventDerived struct{ fingerprint, origin string }
+// Both are numbers in the store's name table of generation Request.derivedGen.
+type eventDerived struct{ fingerprint, origin uint32 }
 
 // derivedEvents works out the fingerprint and origin of the request's events once each, rather than on every
 // view: normalising SQL takes several regular expressions. They are worked out again when the application's
 // namespaces change, which moves the origins.
 func (s *Store) derivedEvents(r *Request) []eventDerived {
-	if r.derivedOfApp != s.appVersion {
+	if r.derivedOfApp != s.appVersion || r.derivedGen != s.namesGen {
 		r.derived = r.derived[:0]
-		r.derivedOfApp = s.appVersion
+		r.derivedOfApp, r.derivedGen = s.appVersion, s.namesGen
 	}
 	for i := len(r.derived); i < len(r.events); i++ {
 		e := r.events[i]
-		r.derived = append(r.derived, eventDerived{Fingerprint(e.Kind, e.Label), originOf(r.eventStack(e), s.appNamespaces)})
+		r.derived = append(r.derived, eventDerived{
+			s.nameID(Fingerprint(e.Kind, e.Label)), s.nameID(originOf(r.eventStack(e), s.appNamespaces))})
 	}
 	return r.derived
 }

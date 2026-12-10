@@ -85,49 +85,66 @@ type Profile struct {
 }
 
 // Profile merges the stacks of the selected requests into one tree, rooted at a synthetic node.
+// pathSums adds up stacks of the same frames. The same frames recur in every request of an endpoint: summed
+// first, each distinct path is walked once instead of once per request.
+type pathSums struct {
+	byHash map[uint64]*pathSum
+	paths  []*pathSum
+}
+
+type pathSum struct {
+	ids                         []uint32
+	wallNs, cpuNs, samples, mem uint64
+	next                        *pathSum // of the same hash
+}
+
+// pathHash hashes frame numbers (FNV-1a over whole numbers), once per stack and numbering: see Stack.idsHash.
+func pathHash(ids []uint32) uint64 {
+	hash := uint64(len(ids))
+	for _, id := range ids {
+		hash = (hash ^ uint64(id)) * 0x100000001b3
+	}
+	return hash
+}
+
+func (ps *pathSums) add(ids []uint32, hash, wallNs, cpuNs, samples, mem uint64) {
+	if ps.byHash == nil {
+		ps.byHash = map[uint64]*pathSum{}
+	}
+	sum := ps.byHash[hash]
+	for sum != nil && !slices.Equal(sum.ids, ids) {
+		sum = sum.next
+	}
+	if sum == nil {
+		sum = &pathSum{ids: ids, next: ps.byHash[hash]}
+		ps.byHash[hash] = sum
+		ps.paths = append(ps.paths, sum)
+	}
+	sum.wallNs += wallNs
+	sum.cpuNs += cpuNs
+	sum.samples += samples
+	sum.mem += mem
+}
+
 func (s *Store) Profile(sel Selector) Profile {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	root := &Node{Name: "all"}
 	p := Profile{Tree: root}
-	// The same frames recur in every request of an endpoint: they are summed first, and each distinct path
-	// walks the tree once instead of once per request.
-	type pathSum struct {
-		ids                         []uint32
-		wallNs, cpuNs, samples, mem uint64
-		next                        *pathSum // of the same hash
-	}
-	sums := map[uint64]*pathSum{}
-	var paths []*pathSum
+	var sums pathSums
 	for _, r := range s.selected(sel) {
 		p.Requests++
 		p.WallNs += r.WallNs
 		p.CPUNs += r.CPUNs
 		for _, st := range r.stacks {
-			ids := s.frameIDs(st)
+			ids, hash := s.frameIDs(st), st.idsHash
 			if sel.GroupLibraries {
-				ids = s.groupedFrameIDs(st)
+				ids, hash = s.groupedFrameIDs(st), st.groupedIDsHash
 			}
-			hash := uint64(len(ids))
-			for _, id := range ids {
-				hash = (hash ^ uint64(id)) * 0x100000001b3
-			}
-			sum := sums[hash]
-			for sum != nil && !slices.Equal(sum.ids, ids) {
-				sum = sum.next
-			}
-			if sum == nil {
-				sum = &pathSum{ids: ids, next: sums[hash]}
-				sums[hash] = sum
-				paths = append(paths, sum)
-			}
-			sum.wallNs += st.Ticks * r.IntervalNs
-			sum.cpuNs += st.CPUNs
-			sum.samples += st.Samples
-			sum.mem += st.MemBytes
+			sums.add(ids, hash, st.Ticks*r.IntervalNs, st.CPUNs, st.Samples, st.MemBytes)
 		}
 	}
-	for _, sum := range paths {
+	for _, sum := range sums.paths {
 		root.WallNs += sum.wallNs
 		root.CPUNs += sum.cpuNs
 		root.Samples += sum.samples
@@ -172,7 +189,7 @@ func (s *Store) Functions(sel Selector) []Function {
 	defer s.mu.Unlock()
 	type entry struct {
 		Function
-		lastStack int // the stack that last added to InclusiveNs
+		lastPath int // 1 + the index of the path that last added to InclusiveNs
 	}
 	// By name number (see Store.nameID): an array index rather than a hash of the name, per frame.
 	var byID []*entry
@@ -187,26 +204,11 @@ func (s *Store) Functions(sel Selector) []Function {
 		}
 		return f
 	}
-	stackNo := 0
+	var sums pathSums
 	for _, r := range s.selected(sel) {
 		for _, st := range r.stacks {
-			if len(st.Frames) == 0 {
-				continue
-			}
-			stackNo++
-			ids := s.frameIDs(st)
-			wall := st.Ticks * r.IntervalNs
-			leaf := get(ids[len(ids)-1])
-			leaf.SelfNs += wall
-			leaf.SelfCPUNs += st.CPUNs
-			leaf.SelfMemBytes += st.MemBytes
-			// A recursive function appears several times in a stack but spends the time once.
-			for _, id := range ids {
-				if f := get(id); f.lastStack != stackNo {
-					f.lastStack = stackNo
-					f.InclusiveNs += wall
-					f.InclusiveMemBytes += st.MemBytes
-				}
+			if len(st.Frames) > 0 {
+				sums.add(s.frameIDs(st), st.idsHash, st.Ticks*r.IntervalNs, st.CPUNs, st.Samples, st.MemBytes)
 			}
 		}
 		for _, c := range r.calls {
@@ -216,6 +218,20 @@ func (s *Store) Functions(sel Selector) []Function {
 			f.CountedSelfNs += c.SelfNs
 			f.MaxCallNs = max(f.MaxCallNs, c.MaxNs)
 			f.Memory += c.Memory
+		}
+	}
+	for n, sum := range sums.paths {
+		leaf := get(sum.ids[len(sum.ids)-1])
+		leaf.SelfNs += sum.wallNs
+		leaf.SelfCPUNs += sum.cpuNs
+		leaf.SelfMemBytes += sum.mem
+		// A recursive function appears several times in a stack but spends the time once.
+		for _, id := range sum.ids {
+			if f := get(id); f.lastPath != n+1 {
+				f.lastPath = n + 1
+				f.InclusiveNs += sum.wallNs
+				f.InclusiveMemBytes += sum.mem
+			}
 		}
 	}
 	out := []Function{}
@@ -304,6 +320,7 @@ func (s *Store) groupedFrameIDs(st *Stack) []uint32 {
 		for _, f := range grouped {
 			st.groupedIDs = append(st.groupedIDs, s.nameID(f))
 		}
+		st.groupedIDsHash = pathHash(st.groupedIDs)
 		st.groupedIDsGen, st.groupedIDsOfApp = s.namesGen, st.groupedOfApp
 	}
 	return st.groupedIDs

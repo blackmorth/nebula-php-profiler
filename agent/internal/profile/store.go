@@ -42,10 +42,12 @@ type Stack struct {
 	groupedOfApp uint64
 	next         *Stack // in Request.stackIndex, the next stack of the same hash
 	// ids number Frames in the store's name table of generation idsGen, see Store.frameIDs.
-	ids    []uint32
-	idsGen uint64
+	ids     []uint32
+	idsHash uint64 // see pathHash
+	idsGen  uint64
 	// groupedIDs number grouped, for the numbering groupedIDsGen and the namespaces groupedIDsOfApp.
 	groupedIDs      []uint32
+	groupedIDsHash  uint64
 	groupedIDsGen   uint64
 	groupedIDsOfApp uint64
 }
@@ -105,6 +107,7 @@ type Request struct {
 	// derived holds the fingerprint and origin of the first events, see derivedEvents.
 	derived      []eventDerived
 	derivedOfApp uint64
+	derivedGen   uint64
 	// EventsDropped counts the events the probe or the agent left out past their limit; they are still counted
 	// in the call counts.
 	EventsDropped uint64
@@ -364,6 +367,7 @@ func (s *Store) frameIDs(st *Stack) []uint32 {
 		for _, f := range st.Frames {
 			st.ids = append(st.ids, s.nameID(f))
 		}
+		st.idsHash = pathHash(st.ids)
 		st.idsGen = s.namesGen
 	}
 	return st.ids
