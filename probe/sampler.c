@@ -149,6 +149,7 @@ static void nebula_interrupt(zend_execute_data *execute_data)
         } else {
             nebula_request.dropped++;
         }
+        nebula_samples_flush_if_due();
     }
     if (previous_interrupt_function) {
         previous_interrupt_function(execute_data);
@@ -174,6 +175,7 @@ static void init_timer_sync(nebula_timer *t)
 static void forget_profile_in_child(void)
 {
     nebula_request.active = false;
+    nebula_samples_discard();
     if (timer) {
         timer->started = false;
         timer->profiling = false;

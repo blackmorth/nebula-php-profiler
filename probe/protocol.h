@@ -51,6 +51,13 @@ void nebula_transport_open(const char *socket_path);
 void nebula_transport_close(void);
 /* Returns true when the datagram left, false when it was dropped. */
 bool nebula_transport_send(const nebula_writer *w);
+/*
+ * Sends up to NEBULA_SEND_MANY_MAX datagrams in one system call; returns how many left. Waking the agent is
+ * most of the cost of a send, and a batch wakes it once.
+ */
+#define NEBULA_SEND_MANY_MAX 8
+struct iovec;
+int nebula_transport_send_many(struct iovec *datagrams, unsigned count);
 /* For the beginning, settings and end of a request: waits up to 2 ms for room in the agent's socket. */
 bool nebula_transport_send_control(const nebula_writer *w);
 

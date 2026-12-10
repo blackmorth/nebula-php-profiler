@@ -1,3 +1,7 @@
+/* sendmmsg() */
+#ifndef _GNU_SOURCE
+# define _GNU_SOURCE
+#endif
 #include "protocol.h"
 
 #include <errno.h>
@@ -6,6 +10,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -160,6 +165,41 @@ bool nebula_transport_send(const nebula_writer *w)
         }
     }
     return sent == (ssize_t)w->len;
+}
+
+int nebula_transport_send_many(struct iovec *datagrams, unsigned count)
+{
+    int fd = atomic_load(&socket_fd);
+    if (fd < 0 || count == 0) {
+        return 0;
+    }
+    struct mmsghdr messages[NEBULA_SEND_MANY_MAX];
+    if (count > NEBULA_SEND_MANY_MAX) {
+        count = NEBULA_SEND_MANY_MAX;
+    }
+    memset(messages, 0, sizeof(messages[0]) * count);
+    for (unsigned i = 0; i < count; i++) {
+        messages[i].msg_hdr.msg_iov = &datagrams[i];
+        messages[i].msg_hdr.msg_iovlen = 1;
+    }
+    bool reconnected = false;
+    for (;;) {
+        int sent = sendmmsg(fd, messages, count, MSG_DONTWAIT);
+        if (sent >= 0) {
+            return sent;
+        }
+        if (errno == EINTR) {
+            continue;
+        }
+        bool lost_peer = errno == ENOTCONN || errno == ECONNREFUSED || errno == EDESTADDRREQ;
+        if (!lost_peer || reconnected) {
+            return 0;
+        }
+        reconnected = true;
+        if (connect(fd, (const struct sockaddr *)&agent_addr, agent_addr_len) != 0) {
+            return 0;
+        }
+    }
 }
 
 bool nebula_transport_send_control(const nebula_writer *w)

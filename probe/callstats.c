@@ -252,7 +252,7 @@ void nebula_callstats_request_end(uint64_t request_id)
         if (stat->calls > 0) {
             size_t need = 2 + ZSTR_LEN(stat->name) + 5 * 8;
             if (nebula_writer_room(&w) < need && entries > 0) {
-                nebula_transport_send(&w);
+                nebula_transport_send_control(&w);
                 start_message(&w, request_id);
                 entries = 0;
             }
@@ -267,7 +267,7 @@ void nebula_callstats_request_end(uint64_t request_id)
         zend_string_release(stat->name);
     }
     if (entries > 0) {
-        nebula_transport_send(&w);
+        nebula_transport_send_control(&w);
     }
     if (stats) {
         efree(stats);

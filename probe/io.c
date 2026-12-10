@@ -241,7 +241,7 @@ static void start_events(void)
 static void flush_frames(void)
 {
     if (frames_pending > 0) {
-        nebula_transport_send(&frames_writer);
+        nebula_transport_send_control(&frames_writer);
         start_frames();
     }
 }
@@ -250,7 +250,7 @@ static void flush_events(void)
 {
     flush_frames();
     if (events_pending > 0) {
-        nebula_transport_send(&events_writer);
+        nebula_transport_send_control(&events_writer);
         start_events();
     }
 }
@@ -694,7 +694,7 @@ static void send_counts(void)
         any = true;
     }
     if (any) {
-        nebula_transport_send(&w);
+        nebula_transport_send_control(&w);
     }
 }
 
@@ -717,7 +717,7 @@ void nebula_io_request_end(uint64_t id)
         nebula_put_str(&events_writer, "", 0);
         nebula_put_u16(&events_writer, 0);
         events_pending = 1;
-        nebula_transport_send(&events_writer);
+        nebula_transport_send_control(&events_writer);
     }
     for (int i = 0; i < open_depth; i++) {
         pending_free(&open_calls[i]);

@@ -29,6 +29,9 @@ terminator). A datagram stays under 65 000 bytes.
 
 ## 2 · sample
 
+One datagram per sample. The probe sends them in bursts of up to eight, at most 100 ms after the
+first of a burst, and the last ones before the request's end message.
+
 | Field | Type | |
 |---|---|---|
 | request id | u64 | |

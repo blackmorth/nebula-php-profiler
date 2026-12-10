@@ -19,6 +19,7 @@
 #include "protocol.h"
 #include "sampler.h"
 #include "callstats.h"
+#include "stack.h"
 #include "io.h"
 
 #include <stdlib.h>
@@ -462,6 +463,7 @@ static void unit_end(void)
         return;
     }
     nebula_sampler_stop();
+    nebula_samples_flush(true);
     nebula_request.active = false;
     if (NEBULA_G(call_stats)) {
         nebula_callstats_request_end(nebula_request.id);

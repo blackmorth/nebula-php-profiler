@@ -12,6 +12,12 @@ Performance.
   hash lookup: about 40% faster on call-heavy code.
 - The probe's socket is connected once: the kernel no longer resolves the agent's path for every datagram. It
   reconnects when the agent restarts.
+- Samples leave in batches of up to 8 datagrams, one `sendmmsg()` each, at most 100 ms late: waking the agent
+  was most of the cost of a sample. Profiling at a 100 µs interval costs about a quarter of what it did. The
+  protocol does not change.
+- One timer thread per PHP thread, kept between profiles: about 80 µs less per profiled request.
+- Agent: the API's answers are gzipped for clients that accept it (a call tree of many requests is megabytes
+  of JSON); the interface rebuilds the request list only when it changed.
 - Agent: samples are recorded about ten times faster with one allocation each; the Functions view,
   recommendations and call trees over many requests take a fraction of the time they did.
 
