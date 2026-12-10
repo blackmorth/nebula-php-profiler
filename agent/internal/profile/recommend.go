@@ -2,6 +2,7 @@ package profile
 
 import (
 	"fmt"
+	"math/bits"
 	"sort"
 	"strconv"
 	"strings"
@@ -61,18 +62,17 @@ func (s *Store) Recommendations(sel Selector) []Recommendation {
 		}
 		return float64(ns) / float64(sampled)
 	}
-	// timeIn sums the sampled time of the stacks that contain a frame of the given kind (once per stack).
-	timeIn := func(kind frameKind) uint64 {
-		var total uint64
-		for _, r := range requests {
-			for _, st := range r.stacks {
-				if st.frameKinds()&kind != 0 {
-					total += st.Ticks * r.IntervalNs
-				}
+	// timeIn is the sampled time of the stacks that contain a frame of the given kind (once per stack), summed
+	// for every kind in one pass over the stacks.
+	var timeByKind [8]uint64
+	for _, r := range requests {
+		for _, st := range r.stacks {
+			for kinds := st.frameKinds(); kinds != 0; kinds &= kinds - 1 {
+				timeByKind[bits.TrailingZeros8(uint8(kinds))] += st.Ticks * r.IntervalNs
 			}
 		}
-		return total
 	}
+	timeIn := func(kind frameKind) uint64 { return timeByKind[bits.TrailingZeros8(uint8(kind))] }
 	pct := func(v float64) string { return strconv.FormatFloat(100*v, 'f', 0, 64) + "%" }
 	ms := func(ns uint64) string { return fmtMs(ns) }
 	env := strings.ToLower(facts["APP_ENV"])
