@@ -40,9 +40,13 @@ func TestSQLFingerprintMatchesTheRegularExpressions(t *testing.T) {
 		}
 		cases = append(cases, b.String())
 	}
+	digits := regexp.MustCompile(`\d+`)
 	for _, c := range cases {
 		if got, want := sqlFingerprint(c), sqlFingerprintRegexp(c); got != want {
 			t.Fatalf("%q: got %q, want %q", c, got, want)
+		}
+		if got, want := replaceDigitRuns(c), digits.ReplaceAllString(c, "?"); got != want {
+			t.Fatalf("digits of %q: got %q, want %q", c, got, want)
 		}
 	}
 }

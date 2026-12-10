@@ -2,7 +2,6 @@ package profile
 
 import (
 	"net/url"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -203,11 +202,6 @@ func originOf(stack []string, app map[string]bool) string {
 	return ""
 }
 
-var (
-	keyNumber  = regexp.MustCompile(`\d+`)
-	pathNumber = regexp.MustCompile(`\d`)
-)
-
 // Fingerprint reduces a statement to what stays the same between runs of the same code: SQL without its
 // values, a URL or path without its identifiers. Events with the same fingerprint are grouped.
 func Fingerprint(kind uint8, label string) string {
@@ -221,10 +215,31 @@ func Fingerprint(kind uint8, label string) string {
 		return genericPath(label)
 	case protocol.KindCache, protocol.KindQueue, protocol.KindExec, protocol.KindSleep:
 		// "GET user:42" and "GET user:43" are one statement; so are two sleeps of different lengths.
-		return keyNumber.ReplaceAllString(label, "?")
+		return replaceDigitRuns(label)
 	default:
 		return genericPath(label)
 	}
+}
+
+// replaceDigitRuns replaces each run of digits by ?.
+func replaceDigitRuns(s string) string {
+	if !strings.ContainsAny(s, "0123456789") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if isDigit(s[i]) {
+			for i < len(s) && isDigit(s[i]) {
+				i++
+			}
+			b.WriteByte('?')
+			continue
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
 }
 
 // genericPath replaces the segments of a path that name one thing among many (an id, a file name, a hash)
@@ -235,7 +250,7 @@ func genericPath(path string) string {
 	}
 	segments := strings.Split(path, "/")
 	for i, seg := range segments {
-		if seg != "" && (pathNumber.MatchString(seg) || strings.Contains(seg, ".") || len(seg) > 24) {
+		if seg != "" && (strings.ContainsAny(seg, "0123456789") || strings.Contains(seg, ".") || len(seg) > 24) {
 			segments[i] = "*"
 		}
 	}
