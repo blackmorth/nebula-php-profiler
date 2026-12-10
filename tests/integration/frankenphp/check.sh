@@ -3,8 +3,9 @@
 set -eu
 cp -R /src/probe /tmp/probe && cd /tmp/probe
 phpize >/dev/null && ./configure --enable-nebula >/dev/null
-make -j"$(nproc)" >/dev/null 2>make.log || { cat make.log; exit 1; }
-if grep -E 'warning:' make.log; then echo "the probe must build without warnings"; exit 1; fi
+# GCC's static analyzer: its findings are warnings, and a warning fails the build.
+make -j"$(nproc)" CFLAGS="-g -O2 -fanalyzer" >/dev/null 2>make.log || { cat make.log; exit 1; }
+if grep -E 'warning:' make.log; then echo "the probe must build without warnings, the static analyzer's included"; exit 1; fi
 printf 'extension=/tmp/probe/modules/nebula.so\nnebula.socket_path=/tmp/nebula.sock\n' > "$PHP_INI_DIR/conf.d/90-nebula.ini"
 
 /agent -socket /tmp/nebula.sock -listen 127.0.0.1:8082 >/dev/null 2>&1 &

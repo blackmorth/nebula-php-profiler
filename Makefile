@@ -3,11 +3,12 @@ VERSION  ?= dev
 PHP      ?= 8.4
 PHPS     ?= 8.2 8.3 8.4 8.5
 
-.PHONY: help test lint integration integration-frankenphp bench agent probe probes demo demo-down clean
+.PHONY: help test lint probe-lint integration integration-frankenphp bench agent probe probes demo demo-down clean
 
 help:
 	@echo "make test          Go unit tests"
-	@echo "make lint          gofmt and go vet"
+	@echo "make lint          gofmt, go vet and staticcheck"
+	@echo "make probe-lint    cppcheck on the probe (Docker)"
 	@echo "make integration   end-to-end tests against PHP $(PHPS) (Docker)"
 	@echo "make integration-frankenphp  end-to-end tests with FrankenPHP, classic and worker mode (Docker)"
 	@echo "make bench         overhead of the probe on PHP $(PHP) (Docker)"
@@ -26,6 +27,10 @@ lint:
 	@test -z "$$(gofmt -l agent)" || { gofmt -l agent; echo "run gofmt -w agent"; exit 1; }
 	cd agent && go vet ./...
 	cd agent && $(STATICCHECK) ./...
+
+# cppcheck on the probe's C (Docker). The probe's build itself runs GCC's analyzer, in the integration tests.
+probe-lint:
+	tests/probe-lint.sh
 
 integration:
 	tests/integration/run.sh $(PHPS)

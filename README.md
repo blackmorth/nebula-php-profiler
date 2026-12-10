@@ -340,15 +340,17 @@ integers JavaScript represents exactly.
 
 ```sh
 make test          # Go unit tests
-make lint          # gofmt and go vet
-make integration   # builds the extension and profiles real scripts on PHP 8.2-8.5, CLI and FPM (Docker)
+make lint          # gofmt, go vet and staticcheck
+make probe-lint    # cppcheck on the extension (Docker)
+make integration   # builds the extension (no warning allowed, GCC's analyzer on) and profiles real scripts
+                   # on PHP 8.2-8.5, CLI and FPM (Docker)
 make integration-frankenphp   # the same with FrankenPHP 8.3-8.5, classic and worker mode
 make bench         # overhead table above
 make probes agent  # release artefacts in dist/
 ```
 
 The extension is in `probe/` (C), the agent in `agent/` (Go, standard library only), the interface in
-`agent/internal/server/ui/` (plain HTML, CSS and JavaScript, embedded in the agent binary).
+`agent/internal/server/ui/` (plain HTML, CSS and ES modules, one per view, embedded in the agent binary).
 
 ## License
 

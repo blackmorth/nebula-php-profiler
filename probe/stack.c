@@ -65,9 +65,9 @@ size_t nebula_frame_name(zend_execute_data *ex, bool outermost, char *out, size_
         return 0;
     }
     if (func->common.function_name) {
-        zend_string *fn = func->common.function_name;
+        const zend_string *fn = func->common.function_name;
         if (func->common.scope && func->common.scope->name) {
-            zend_string *cls = twig_template_name(func->common.scope);
+            const zend_string *cls = twig_template_name(func->common.scope);
             if (!cls) {
                 cls = func->common.scope->name;
             }

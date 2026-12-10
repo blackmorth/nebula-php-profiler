@@ -57,7 +57,7 @@ static char *frankenphp_header(const char *header_name)
     ZVAL_UNDEF(&headers);
     char *found = NULL;
     if (call_user_function(NULL, NULL, &function, &headers, 0, NULL) == SUCCESS && Z_TYPE(headers) == IS_ARRAY) {
-        zend_string *key;
+        const zend_string *key;
         zval *value;
         ZEND_HASH_FOREACH_STR_KEY_VAL(Z_ARRVAL(headers), key, value) {
             if (key && Z_TYPE_P(value) == IS_STRING && ZSTR_LEN(key) == strlen(header_name)
@@ -117,7 +117,7 @@ static char *trigger_cookie(void)
         while (*p == ' ' || *p == ';') {
             p++;
         }
-        char *end = strchr(p, ';');
+        const char *end = strchr(p, ';');
         size_t len = end ? (size_t)(end - p) : strlen(p);
         if (len >= sizeof(name) - 1 && strncmp(p, name, sizeof(name) - 1) == 0) {
             found = estrndup(p + sizeof(name) - 1, len - (sizeof(name) - 1));

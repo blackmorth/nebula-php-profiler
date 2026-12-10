@@ -284,7 +284,7 @@ void nebula_watch_index_add(const zend_internal_function *fn, size_t watch)
 
 zend_internal_function *nebula_watch_find(const watch *w)
 {
-    HashTable *table = CG(function_table);
+    const HashTable *table = CG(function_table);
     if (w->scope) {
         zend_class_entry *ce = zend_hash_str_find_ptr(CG(class_table), w->scope, strlen(w->scope));
         if (!ce || ce->type != ZEND_INTERNAL_CLASS) {

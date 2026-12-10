@@ -198,7 +198,7 @@ static void transfer_dtor(zval *zv)
 
 static void transfer_start(zend_execute_data *ex, const watch *w)
 {
-    zval *handle = first_object_arg(ex, 1);
+    const zval *handle = first_object_arg(ex, 1);
     if (!handle) {
         return;
     }
@@ -217,7 +217,7 @@ static void transfer_end(zend_execute_data *ex, const watch *w)
     if (!handle) {
         return;
     }
-    pending *p = zend_hash_index_find_ptr(&transfers, Z_OBJ_HANDLE_P(handle));
+    const pending *p = zend_hash_index_find_ptr(&transfers, Z_OBJ_HANDLE_P(handle));
     if (!p) {
         return;
     }
@@ -266,7 +266,7 @@ static void call_begin(zend_execute_data *ex, const watch *w)
     p->start_ns = nebula_mono_ns();
 }
 
-static void call_end(zend_execute_data *ex, zval *return_value)
+static void call_end(const zend_execute_data *ex, zval *return_value)
 {
     if (!ready) {
         return;

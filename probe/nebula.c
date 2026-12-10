@@ -272,6 +272,8 @@ static void unit_begin(const char *unit_label)
     if (request_counter == 0) {
         request_counter = (uint32_t)nebula_random_bits();
     }
+    /* The counter wraps after 2^32 units of one thread; 0 is not an id. */
+    // cppcheck-suppress knownConditionTrueFalse
     if (++request_counter == 0) {
         request_counter = 1;
     }

@@ -133,6 +133,8 @@ static void observer_begin(zend_execute_data *ex)
     call->start_ticks = call_clock();
 }
 
+/* The engine's end handler type takes ex as non-const. */
+// cppcheck-suppress constParameterPointer
 static void observer_end(zend_execute_data *ex, zval *return_value)
 {
     (void)return_value;
@@ -179,6 +181,7 @@ static void observer_end(zend_execute_data *ex, zval *return_value)
  */
 static bool observe_lazily;
 
+// cppcheck-suppress constParameterCallback
 static zend_observer_fcall_handlers observer_init(zend_execute_data *ex)
 {
     /* Internal functions are seen by sampling; observing them would cost far more. */
@@ -216,6 +219,8 @@ void nebula_callstats_request_start(void)
     stats_count = 0;
     stats_capacity = 0;
     /* 0 never names a profile, so that a slot still zero reads as empty. */
+    /* After 2^32 profiles in one process, the counter wraps. */
+    // cppcheck-suppress knownConditionTrueFalse
     if (++stats_generation == 0) {
         stats_generation = 1;
     }
