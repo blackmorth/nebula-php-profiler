@@ -31,9 +31,9 @@ uint64_t nebula_wall_ns(void);
 void nebula_sampler_minit(void);
 void nebula_sampler_mshutdown(void);
 
-/* Starts the timer thread that asks the engine for a sample every interval. */
+/* Has the timer thread of this PHP thread (made at the first call) ask the engine for a sample every interval. */
 void nebula_sampler_start(uint64_t interval_ns);
-/* Stops it; returns once the thread is gone. */
+/* Stops the ticks; once it returns, no tick is counted for the profile that ends. */
 void nebula_sampler_stop(void);
 
 #endif

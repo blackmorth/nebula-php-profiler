@@ -23,6 +23,7 @@
 #include "Zend/zend_atomic.h"
 
 #include <errno.h>
+#include <stdlib.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <time.h>
@@ -31,20 +32,28 @@
 
 ZEND_EXT_TLS nebula_request_t nebula_request;
 
+/*
+ * One timer thread per PHP thread, made at its first profile and kept: between two profiles it waits on its
+ * condition, without waking. Beginning and ending a profile only signal it, which costs far less than making a
+ * thread and joining it for every request. The struct is on the heap, shared with the timer thread; a pthread key
+ * destructor ends the timer when its PHP thread ends (the threads of a ZTS server).
+ */
 typedef struct {
-    bool              initialized;  /* mutex and cond made */
     bool              started;      /* thread running */
     pthread_t         thread;
     pthread_mutex_t   mutex;
     pthread_cond_t    cond;
-    bool              stop_requested;
+    bool              quit;         /* the timer thread is to end */
+    bool              profiling;    /* a profile is running: tick */
+    uint64_t          profile;      /* counts the profiles begun: the thread tells a new one even when it missed a stop */
     uint64_t          interval_ns;
     uint64_t          request_id;
     zend_atomic_bool *vm_interrupt; /* of the profiled PHP thread */
     atomic_uint       pending_ticks;
 } nebula_timer;
 
-ZEND_TLS nebula_timer timer;
+ZEND_TLS nebula_timer *timer;
+static pthread_key_t timer_key;
 
 static void (*previous_interrupt_function)(zend_execute_data *execute_data);
 
@@ -79,36 +88,61 @@ static void send_heartbeat(uint64_t request_id)
 static void *timer_main(void *arg)
 {
     nebula_timer *t = arg;
-    struct timespec next;
-    clock_gettime(CLOCK_MONOTONIC, &next);
-    uint64_t next_heartbeat_ns = nebula_mono_ns() + HEARTBEAT_NS;
-
     pthread_mutex_lock(&t->mutex);
-    while (!t->stop_requested) {
-        add_ns(&next, t->interval_ns);
-        int rc = 0;
-        while (!t->stop_requested && rc != ETIMEDOUT) {
-            rc = pthread_cond_timedwait(&t->cond, &t->mutex, &next);
+    while (!t->quit) {
+        if (!t->profiling) {
+            pthread_cond_wait(&t->cond, &t->mutex);
+            continue;
         }
-        if (t->stop_requested) {
-            break;
-        }
-        atomic_fetch_add_explicit(&t->pending_ticks, 1, memory_order_relaxed);
-        zend_atomic_bool_store_ex(t->vm_interrupt, true);
+        uint64_t profile = t->profile;
+        struct timespec next;
+        clock_gettime(CLOCK_MONOTONIC, &next);
+        uint64_t next_heartbeat_ns = nebula_mono_ns() + HEARTBEAT_NS;
+        for (;;) {
+            add_ns(&next, t->interval_ns);
+            int rc = 0;
+            while (!t->quit && t->profiling && t->profile == profile && rc != ETIMEDOUT) {
+                rc = pthread_cond_timedwait(&t->cond, &t->mutex, &next);
+            }
+            if (t->quit || !t->profiling || t->profile != profile) {
+                break;
+            }
+            atomic_fetch_add_explicit(&t->pending_ticks, 1, memory_order_relaxed);
+            zend_atomic_bool_store_ex(t->vm_interrupt, true);
 
-        uint64_t now = nebula_mono_ns();
-        if (now >= next_heartbeat_ns) {
-            send_heartbeat(t->request_id);
-            next_heartbeat_ns = now + HEARTBEAT_NS;
+            uint64_t now = nebula_mono_ns();
+            if (now >= next_heartbeat_ns) {
+                send_heartbeat(t->request_id);
+                next_heartbeat_ns = now + HEARTBEAT_NS;
+            }
         }
     }
     pthread_mutex_unlock(&t->mutex);
     return NULL;
 }
 
+/* Ends the timer thread of a PHP thread and frees it; the destructor of timer_key. */
+static void timer_end(void *arg)
+{
+    nebula_timer *t = arg;
+    if (!t) {
+        return;
+    }
+    if (t->started) {
+        pthread_mutex_lock(&t->mutex);
+        t->quit = true;
+        pthread_cond_signal(&t->cond);
+        pthread_mutex_unlock(&t->mutex);
+        pthread_join(t->thread, NULL);
+    }
+    pthread_cond_destroy(&t->cond);
+    pthread_mutex_destroy(&t->mutex);
+    free(t);
+}
+
 static void nebula_interrupt(zend_execute_data *execute_data)
 {
-    unsigned ticks = atomic_exchange_explicit(&timer.pending_ticks, 0, memory_order_relaxed);
+    unsigned ticks = timer ? atomic_exchange_explicit(&timer->pending_ticks, 0, memory_order_relaxed) : 0;
     if (ticks > 0 && nebula_request.active && execute_data) {
         if (nebula_send_sample(execute_data, ticks)) {
             nebula_request.samples++;
@@ -121,34 +155,36 @@ static void nebula_interrupt(zend_execute_data *execute_data)
     }
 }
 
-static void init_timer_sync(void)
+static void init_timer_sync(nebula_timer *t)
 {
     pthread_condattr_t attr;
     pthread_condattr_init(&attr);
     pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
-    pthread_cond_init(&timer.cond, &attr);
+    pthread_cond_init(&t->cond, &attr);
     pthread_condattr_destroy(&attr);
-    pthread_mutex_init(&timer.mutex, NULL);
-    timer.initialized = true;
+    pthread_mutex_init(&t->mutex, NULL);
 }
 
 /*
  * In a child of pcntl_fork() the timer thread does not exist: the child does not carry on the parent's
- * profile (same request id, no ticks), and must not wait for that thread at the end of the script. The mutex
- * and condition are copied in the state the thread left them, a waiter included, which would make
+ * profile (same request id, no ticks), and makes its own timer thread at its first profile. The mutex and
+ * condition are copied in the state the thread left them, a waiter included, which would make
  * pthread_cond_destroy() block: they are made anew.
  */
 static void forget_profile_in_child(void)
 {
     nebula_request.active = false;
-    if (timer.initialized) {
-        timer.started = false;
-        init_timer_sync();
+    if (timer) {
+        timer->started = false;
+        timer->profiling = false;
+        timer->quit = false;
+        init_timer_sync(timer);
     }
 }
 
 void nebula_sampler_minit(void)
 {
+    pthread_key_create(&timer_key, timer_end);
     pthread_atfork(NULL, NULL, forget_profile_in_child);
     previous_interrupt_function = zend_interrupt_function;
     zend_interrupt_function = nebula_interrupt;
@@ -157,34 +193,47 @@ void nebula_sampler_minit(void)
 void nebula_sampler_mshutdown(void)
 {
     nebula_sampler_stop();
+    /* This thread's timer; those of other threads ended with them. */
+    if (timer) {
+        pthread_setspecific(timer_key, NULL);
+        timer_end(timer);
+        timer = NULL;
+    }
     zend_interrupt_function = previous_interrupt_function;
 }
 
 void nebula_sampler_start(uint64_t interval_ns)
 {
-    if (!timer.initialized) {
-        init_timer_sync();
+    if (!timer) {
+        timer = calloc(1, sizeof(*timer));
+        if (!timer) {
+            return;
+        }
+        init_timer_sync(timer);
+        pthread_setspecific(timer_key, timer);
     }
-    if (timer.started) {
-        return;
+    pthread_mutex_lock(&timer->mutex);
+    atomic_store(&timer->pending_ticks, 0);
+    timer->interval_ns = interval_ns;
+    timer->request_id = nebula_request.id;
+    timer->vm_interrupt = &EG(vm_interrupt);
+    timer->profile++;
+    timer->profiling = true;
+    pthread_cond_signal(&timer->cond);
+    pthread_mutex_unlock(&timer->mutex);
+    if (!timer->started) {
+        timer->started = pthread_create(&timer->thread, NULL, timer_main, timer) == 0;
     }
-    atomic_store(&timer.pending_ticks, 0);
-    timer.interval_ns = interval_ns;
-    timer.request_id = nebula_request.id;
-    timer.vm_interrupt = &EG(vm_interrupt);
-    timer.stop_requested = false;
-    timer.started = pthread_create(&timer.thread, NULL, timer_main, &timer) == 0;
 }
 
 void nebula_sampler_stop(void)
 {
-    if (!timer.started) {
+    if (!timer || !timer->profiling) {
         return;
     }
-    pthread_mutex_lock(&timer.mutex);
-    timer.stop_requested = true;
-    pthread_cond_signal(&timer.cond);
-    pthread_mutex_unlock(&timer.mutex);
-    pthread_join(timer.thread, NULL);
-    timer.started = false;
+    /* Holding the mutex, the timer thread is waiting: once this returns, it counts no tick for this profile. */
+    pthread_mutex_lock(&timer->mutex);
+    timer->profiling = false;
+    pthread_cond_signal(&timer->cond);
+    pthread_mutex_unlock(&timer->mutex);
 }

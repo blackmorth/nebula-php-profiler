@@ -78,18 +78,23 @@ function scopeRequestCount() {
 async function refreshList() {
   const [status, requests] = await Promise.all([api('api/status'), api('api/requests?limit=500')]);
   state.appNamespaces = status.app_namespaces;
-  const s = $('#status');
-  s.replaceChildren(
-    `${status.requests} request${status.requests === 1 ? '' : 's'} · ${status.samples} samples`,
-    status.dropped ? el('span', { class: 'warn' }, ` · ${status.dropped} lost`) : '',
-    status.malformed ? el('span', { class: 'warn' }, ` · ${status.malformed} malformed`) : '',
-    ` · agent ${status.version}`,
-  );
   state.requests = requests;
-  renderEndpointFilter();
-  renderRequests();
-  renderScope();
-  $('#export').href = 'api/collapsed' + (scopeQuery() ? '?' + scopeQuery() : '');
+  // Polled every 2 s: the list (500 rows, and the endpoint menu, open or not) is rebuilt only when it changed.
+  const listSignature = JSON.stringify([{ ...status, uptime_seconds: 0 }, requests, state.scope, state.endpoint]);
+  if (listSignature !== state.listSignature) {
+    state.listSignature = listSignature;
+    const s = $('#status');
+    s.replaceChildren(
+      `${status.requests} request${status.requests === 1 ? '' : 's'} · ${status.samples} samples`,
+      status.dropped ? el('span', { class: 'warn' }, ` · ${status.dropped} lost`) : '',
+      status.malformed ? el('span', { class: 'warn' }, ` · ${status.malformed} malformed`) : '',
+      ` · agent ${status.version}`,
+    );
+    renderEndpointFilter();
+    renderRequests();
+    renderScope();
+    $('#export').href = 'api/collapsed' + (scopeQuery() ? '?' + scopeQuery() : '');
+  }
 
   const visible = requests.filter((r) => state.scope.kind === 'request' ? r.id === state.scope.id : (!state.endpoint || r.endpoint === state.endpoint));
   const signature = state.scope.kind + state.scope.id + state.endpoint + visible.map((r) => r.id + ':' + r.samples + ':' + r.state).join(',');
@@ -1168,7 +1173,7 @@ function showError(err) {
 
 function init() {
   for (const tab of document.querySelectorAll('nav button')) tab.addEventListener('click', () => showView(tab.dataset.view));
-  $('#refresh').addEventListener('click', () => { state.signature = ''; refreshList().catch(showError); });
+  $('#refresh').addEventListener('click', () => { state.signature = ''; state.listSignature = ''; refreshList().catch(showError); });
   $('#reset').addEventListener('click', async () => {
     if (!confirm('Forget every profiled request kept by the agent?')) return;
     await fetch('api/reset', { method: 'POST' });
