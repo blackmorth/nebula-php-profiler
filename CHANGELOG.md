@@ -20,6 +20,11 @@ Performance.
 - One timer thread per PHP thread, kept between profiles: about 80 µs less per profiled request.
 - Agent: the API's answers are gzipped for clients that accept it (a call tree of many requests is megabytes
   of JSON); the interface rebuilds the request list only when it changed.
+- I/O events: a loop's calls reuse the frame ids of the previous event (about 45% less per event on deep
+  stacks); past the 10000 events kept per request, the next ones are only counted; a watched function finds its
+  watch by address instead of comparing names with 139 entries, on every call, profiled or not.
+- Agent: the I/O view and the recommendations work out each event's group and origin once (474 ms -> 29 ms for
+  100 000 queries), and SQL is fingerprinted by hand-written scans instead of regular expressions (9× faster).
 - Agent: samples are recorded about ten times faster with one allocation each; the Functions view,
   recommendations and call trees over many requests take a fraction of the time they did.
 
