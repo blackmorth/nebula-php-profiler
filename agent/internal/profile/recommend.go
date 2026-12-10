@@ -45,9 +45,7 @@ func (s *Store) Recommendations(sel Selector) []Recommendation {
 	allCLI := true
 	var fileEvents int
 	for _, r := range requests {
-		for _, st := range r.stacks {
-			sampled += st.Ticks * r.IntervalNs
-		}
+		sampled += r.SampledWallNs()
 		for k, v := range r.facts {
 			facts[k] = v
 		}

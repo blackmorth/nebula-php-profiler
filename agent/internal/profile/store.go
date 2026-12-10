@@ -76,6 +76,7 @@ type Request struct {
 	Superseded bool
 
 	stacks    map[string]*Stack // by protocol.StackKey of their frames
+	ticks     uint64            // sum of the stacks' Ticks
 	names     map[string]string // frame names of the stacks, one copy each
 	calls     map[string]*protocol.CallStat
 	lastCPUNs uint64
@@ -114,11 +115,7 @@ func (r *Request) State(now time.Time) string {
 }
 
 func (r *Request) SampledWallNs() uint64 {
-	var ticks uint64
-	for _, s := range r.stacks {
-		ticks += s.Ticks
-	}
-	return ticks * r.IntervalNs
+	return r.ticks * r.IntervalNs
 }
 
 // Store holds the most recent requests, oldest evicted first.
@@ -209,6 +206,7 @@ func (s *Store) Apply(msg any) {
 			r.stacks[protocol.StackKey(st.Frames)] = st
 		}
 		st.Ticks += uint64(m.Weight)
+		r.ticks += uint64(m.Weight)
 		st.Samples++
 		// CPU is cumulative per request: the delta since the previous sample belongs to this stack.
 		if m.CPUNs > r.lastCPUNs {

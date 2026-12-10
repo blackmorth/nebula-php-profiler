@@ -92,6 +92,7 @@ func fromSaved(s *savedRequest) *Request {
 	}
 	for _, st := range s.Stacks {
 		r.stacks[protocol.StackKey(st.Frames)] = st
+		r.ticks += st.Ticks
 	}
 	for _, p := range s.Timeline {
 		if p[2] < uint64(len(s.Stacks)) {
