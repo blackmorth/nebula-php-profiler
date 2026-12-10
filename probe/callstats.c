@@ -32,14 +32,21 @@ typedef struct {
  * index + 1 in its low half: a slot left by an earlier profile of the same long-running script reads as empty.
  */
 static int  stat_slot_handle = -1;
-ZEND_TLS call_stat *stats;
-ZEND_TLS uint32_t   stats_count;
-ZEND_TLS uint32_t   stats_capacity;
-ZEND_TLS uint32_t   stats_generation;
-ZEND_TLS bool       stats_ready;
-ZEND_TLS open_call  open_calls[MAX_OPEN_CALLS];
-ZEND_TLS int        open_depth;
-ZEND_TLS int        skipped_depth;  /* calls past MAX_OPEN_CALLS, ignored */
+ZEND_TLS uint32_t   stats_generation;  /* outlives the profiles: see above */
+ZEND_TLS open_call  open_calls[MAX_OPEN_CALLS];  /* those below counting.open_depth are under way */
+
+/* One profile's counts; nebula_callstats_request_start() zeroes all of it at once. */
+typedef struct {
+    bool       ready;
+    call_stat *stats;
+    uint32_t   count;
+    uint32_t   capacity;
+    int        open_depth;
+    int        skipped_depth;  /* calls past MAX_OPEN_CALLS, ignored */
+    uint64_t   start_ticks;    /* the counter and the clock when the profile started, to convert ticks */
+    uint64_t   start_ns;
+} profile_counts;
+ZEND_TLS profile_counts counting;
 
 /*
  * Two clock reads per call are half the cost of observing it, and clock_gettime() costs several times a read of
@@ -87,8 +94,6 @@ static bool cpu_counter_invariant(void) { return false; }
 #endif
 
 static bool use_cpu_counter;
-ZEND_TLS uint64_t request_start_ticks;
-ZEND_TLS uint64_t request_start_ns;
 
 static inline uint64_t call_clock(void)
 {
@@ -102,12 +107,12 @@ static uint32_t stat_for(zend_execute_data *ex)
     if (EXPECTED((uint32_t)(known >> 32) == stats_generation && (uint32_t)known != 0)) {
         return (uint32_t)known - 1;
     }
-    if (stats_count == stats_capacity) {
-        stats_capacity = stats_capacity ? stats_capacity * 2 : 256;
-        stats = safe_erealloc(stats, stats_capacity, sizeof(*stats), 0);
+    if (counting.count == counting.capacity) {
+        counting.capacity = counting.capacity ? counting.capacity * 2 : 256;
+        counting.stats = safe_erealloc(counting.stats, counting.capacity, sizeof(*counting.stats), 0);
     }
-    uint32_t index = stats_count++;
-    call_stat *stat = &stats[index];
+    uint32_t index = counting.count++;
+    call_stat *stat = &counting.stats[index];
     memset(stat, 0, sizeof(*stat));
     char name[NEBULA_MAX_FRAME_NAME];
     size_t len = nebula_frame_name(ex, nebula_is_outermost(ex), name, sizeof(name));
@@ -118,14 +123,14 @@ static uint32_t stat_for(zend_execute_data *ex)
 
 static void observer_begin(zend_execute_data *ex)
 {
-    if (!nebula_request.active || !stats_ready) {
+    if (!nebula_request.active || !counting.ready) {
         return;
     }
-    if (open_depth >= MAX_OPEN_CALLS) {
-        skipped_depth++;
+    if (counting.open_depth >= MAX_OPEN_CALLS) {
+        counting.skipped_depth++;
         return;
     }
-    open_call *call = &open_calls[open_depth++];
+    open_call *call = &open_calls[counting.open_depth++];
     call->ex = ex;
     call->stat = stat_for(ex);
     call->children_ticks = 0;
@@ -138,15 +143,15 @@ static void observer_begin(zend_execute_data *ex)
 static void observer_end(zend_execute_data *ex, zval *return_value)
 {
     (void)return_value;
-    if (!nebula_request.active || !stats_ready) {
+    if (!nebula_request.active || !counting.ready) {
         return;
     }
-    if (skipped_depth > 0) {
-        skipped_depth--;
+    if (counting.skipped_depth > 0) {
+        counting.skipped_depth--;
         return;
     }
     /* Usually the top call; generators and fibers can end calls out of order. */
-    int slot = open_depth - 1;
+    int slot = counting.open_depth - 1;
     while (slot >= 0 && open_calls[slot].ex != ex) {
         slot--;
     }
@@ -157,7 +162,7 @@ static void observer_end(zend_execute_data *ex, zval *return_value)
     open_call *call = &open_calls[slot];
     /* A counter read on another core can be a hair behind. */
     uint64_t elapsed = now > call->start_ticks ? now - call->start_ticks : 0;
-    call_stat *stat = &stats[call->stat];
+    call_stat *stat = &counting.stats[call->stat];
     stat->calls++;
     stat->wall_ticks += elapsed;
     stat->self_ticks += elapsed > call->children_ticks ? elapsed - call->children_ticks : 0;
@@ -166,7 +171,7 @@ static void observer_end(zend_execute_data *ex, zval *return_value)
     }
     stat->memory += (int64_t)zend_memory_usage(0) - (int64_t)call->start_memory;
 
-    open_depth = slot;
+    counting.open_depth = slot;
     if (slot > 0) {
         open_calls[slot - 1].children_ticks += elapsed;
     }
@@ -188,7 +193,7 @@ static zend_observer_fcall_handlers observer_init(zend_execute_data *ex)
     if (!ex->func || ex->func->type != ZEND_USER_FUNCTION) {
         return (zend_observer_fcall_handlers){NULL, NULL};
     }
-    if (observe_lazily && !(nebula_request.active && stats_ready)) {
+    if (observe_lazily && !(nebula_request.active && counting.ready)) {
         return (zend_observer_fcall_handlers){NULL, NULL};
     }
     return (zend_observer_fcall_handlers){observer_begin, observer_end};
@@ -215,20 +220,15 @@ void nebula_callstats_minit(void)
 
 void nebula_callstats_request_start(void)
 {
-    stats = NULL;
-    stats_count = 0;
-    stats_capacity = 0;
-    /* 0 never names a profile, so that a slot still zero reads as empty. */
-    /* After 2^32 profiles in one process, the counter wraps. */
+    memset(&counting, 0, sizeof(counting));
+    /* 0 never names a profile, so that a slot still zero reads as empty; the counter wraps after 2^32 profiles. */
     // cppcheck-suppress knownConditionTrueFalse
     if (++stats_generation == 0) {
         stats_generation = 1;
     }
-    request_start_ns = nebula_mono_ns();
-    request_start_ticks = call_clock();
-    stats_ready = true;
-    open_depth = 0;
-    skipped_depth = 0;
+    counting.start_ns = nebula_mono_ns();
+    counting.start_ticks = call_clock();
+    counting.ready = true;
 }
 
 ZEND_TLS uint8_t dgram[NEBULA_DGRAM_MAX];
@@ -241,19 +241,19 @@ static void start_message(nebula_writer *w, uint64_t request_id)
 
 void nebula_callstats_request_end(uint64_t request_id)
 {
-    if (!stats_ready) {
+    if (!counting.ready) {
         return;
     }
-    uint64_t elapsed_ticks = call_clock() - request_start_ticks;
-    uint64_t elapsed_ns = nebula_mono_ns() - request_start_ns;
+    uint64_t elapsed_ticks = call_clock() - counting.start_ticks;
+    uint64_t elapsed_ns = nebula_mono_ns() - counting.start_ns;
     double ns_per_tick = use_cpu_counter && elapsed_ticks > 0 ? (double)elapsed_ns / (double)elapsed_ticks : 1.0;
 
     /* Entries are spread over as many datagrams as needed; each one stands alone. */
     nebula_writer w;
     start_message(&w, request_id);
     size_t entries = 0;
-    for (uint32_t i = 0; i < stats_count; i++) {
-        call_stat *stat = &stats[i];
+    for (uint32_t i = 0; i < counting.count; i++) {
+        call_stat *stat = &counting.stats[i];
         if (stat->calls > 0) {
             size_t need = 2 + ZSTR_LEN(stat->name) + 5 * 8;
             if (nebula_writer_room(&w) < need && entries > 0) {
@@ -274,9 +274,9 @@ void nebula_callstats_request_end(uint64_t request_id)
     if (entries > 0) {
         nebula_transport_send_control(&w);
     }
-    if (stats) {
-        efree(stats);
-        stats = NULL;
+    if (counting.stats) {
+        efree(counting.stats);
+        counting.stats = NULL;
     }
-    stats_ready = false;
+    counting.ready = false;
 }

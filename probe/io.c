@@ -28,15 +28,21 @@ typedef struct {
     uint16_t           frame_count;
 } pending;
 
-ZEND_TLS bool        ready;
-ZEND_TLS uint64_t    request_id;
-ZEND_TLS watch_count counts[NEBULA_WATCH_COUNT];
-ZEND_TLS pending     open_calls[MAX_OPEN];
-ZEND_TLS int         open_depth;
+/* The request's events and counts; nebula_io_request_start() zeroes all of it at once. */
+typedef struct {
+    bool        ready;
+    uint64_t    request_id;
+    uint32_t    events;          /* sent, up to MAX_EVENTS */
+    uint32_t    events_dropped;  /* past MAX_EVENTS: only counted */
+    int         open_depth;      /* calls under way in open_calls */
+    uint16_t    last_count;      /* frames of the previous event, see last_frames */
+    watch_count counts[NEBULA_WATCH_COUNT];
+} io_request;
+ZEND_TLS io_request current;
+
+ZEND_TLS pending     open_calls[MAX_OPEN];  /* those below current.open_depth are under way */
 ZEND_TLS HashTable   transfers;    /* curl handle object id -> pending, between add and remove */
 ZEND_TLS HashTable   frame_ids;    /* zend_function pointer (+1 for the outermost script) -> frame id + 1 */
-ZEND_TLS uint32_t    events;
-ZEND_TLS uint32_t    events_dropped;
 
 /*
  * Frame names travel once per request in FRAMES messages; events refer to them by id. A FRAMES datagram is
@@ -52,14 +58,14 @@ ZEND_TLS uint32_t      events_pending;
 static void start_frames(void)
 {
     nebula_writer_init(&frames_writer, frames_buf, sizeof(frames_buf), NEBULA_MSG_FRAMES);
-    nebula_put_u64(&frames_writer, request_id);
+    nebula_put_u64(&frames_writer, current.request_id);
     frames_pending = 0;
 }
 
 static void start_events(void)
 {
     nebula_writer_init(&events_writer, events_buf, sizeof(events_buf), NEBULA_MSG_EVENTS);
-    nebula_put_u64(&events_writer, request_id);
+    nebula_put_u64(&events_writer, current.request_id);
     events_pending = 0;
 }
 
@@ -111,7 +117,6 @@ static uint32_t frame_id(zend_execute_data *ex)
 ZEND_TLS zend_execute_data   *last_frames[MAX_EVENT_FRAMES];
 ZEND_TLS const zend_function *last_functions[MAX_EVENT_FRAMES];
 ZEND_TLS uint32_t             last_ids[MAX_EVENT_FRAMES];
-ZEND_TLS uint16_t             last_count;
 
 /* The PHP code that made the call, innermost first: user functions only, the internal ones are the event. */
 static uint16_t capture_frames(zend_execute_data *ex, uint32_t *out)
@@ -119,7 +124,7 @@ static uint16_t capture_frames(zend_execute_data *ex, uint32_t *out)
     uint16_t n = 0;
     for (zend_execute_data *frame = ex->prev_execute_data; frame && n < MAX_EVENT_FRAMES; frame = frame->prev_execute_data) {
         if (frame->func && ZEND_USER_CODE(frame->func->type)) {
-            if (n < last_count && last_frames[n] == frame && last_functions[n] == frame->func) {
+            if (n < current.last_count && last_frames[n] == frame && last_functions[n] == frame->func) {
                 out[n] = last_ids[n];
             } else {
                 out[n] = frame_id(frame);
@@ -130,18 +135,18 @@ static uint16_t capture_frames(zend_execute_data *ex, uint32_t *out)
             n++;
         }
     }
-    last_count = n;
+    current.last_count = n;
     return n;
 }
 
 static void emit(uint8_t kind, uint64_t start_ns, uint64_t duration_ns, uint16_t status, const char *label,
                  size_t label_len, const uint32_t *frames, uint16_t frame_count)
 {
-    if (events >= MAX_EVENTS) {
-        events_dropped++;
+    if (current.events >= MAX_EVENTS) {
+        current.events_dropped++;
         return;
     }
-    events++;
+    current.events++;
     if (label_len > NEBULA_MAX_LABEL) {
         label_len = NEBULA_MAX_LABEL;
     }
@@ -161,7 +166,7 @@ static void emit(uint8_t kind, uint64_t start_ns, uint64_t duration_ns, uint16_t
 
 static void count_call(const watch *w, uint64_t elapsed)
 {
-    watch_count *c = &counts[w - nebula_watches];
+    watch_count *c = &current.counts[w - nebula_watches];
     c->calls++;
     c->wall_ns += elapsed;
     if (elapsed > c->max_ns) {
@@ -241,14 +246,14 @@ static void call_begin(zend_execute_data *ex, const watch *w)
         transfer_end(ex, w);
         return;
     }
-    if (open_depth >= MAX_OPEN) {
+    if (current.open_depth >= MAX_OPEN) {
         return;  /* not tracked: its end finds no open slot */
     }
-    pending *p = &open_calls[open_depth++];
+    pending *p = &open_calls[current.open_depth++];
     p->ex = ex;
     p->w = w;
     ZVAL_UNDEF(&p->handle);
-    if (events >= MAX_EVENTS) {
+    if (current.events >= MAX_EVENTS) {
         /* Past the limit the event is only counted: neither its text nor its frames are needed. */
         p->label = NULL;
         p->frame_count = 0;
@@ -268,10 +273,10 @@ static void call_begin(zend_execute_data *ex, const watch *w)
 
 static void call_end(const zend_execute_data *ex, zval *return_value)
 {
-    if (!ready) {
+    if (!current.ready) {
         return;
     }
-    int slot = open_depth - 1;
+    int slot = current.open_depth - 1;
     while (slot >= 0 && open_calls[slot].ex != ex) {
         slot--;
     }
@@ -283,14 +288,14 @@ static void call_end(const zend_execute_data *ex, zval *return_value)
     uint64_t elapsed = now - p->start_ns;
     count_call(p->w, elapsed);
 
-    if (events >= MAX_EVENTS) {
+    if (current.events >= MAX_EVENTS) {
         if (nebula_request.active) {
-            events_dropped++;
+            current.events_dropped++;
         }
-        for (int i = slot; i < open_depth; i++) {
+        for (int i = slot; i < current.open_depth; i++) {
             pending_free(&open_calls[i]);
         }
-        open_depth = slot;
+        current.open_depth = slot;
         return;
     }
     uint8_t kind = p->w->kind;
@@ -319,10 +324,10 @@ static void call_end(const zend_execute_data *ex, zval *return_value)
     if (label) {
         zend_string_release(label);
     }
-    for (int i = slot; i < open_depth; i++) {
+    for (int i = slot; i < current.open_depth; i++) {
         pending_free(&open_calls[i]);
     }
-    open_depth = slot;
+    current.open_depth = slot;
 }
 
 /*
@@ -340,7 +345,7 @@ static ZEND_NAMED_FUNCTION(wrapped_handler)
     /* Only watched functions get this handler, so the lookup always succeeds. */
     const watch *w = nebula_watch_lookup(execute_data->func);
     zif_handler original = original_handlers[w - nebula_watches];
-    if (!ready || !nebula_request.active) {
+    if (!current.ready || !nebula_request.active) {
         original(INTERNAL_FUNCTION_PARAM_PASSTHRU);
         return;
     }
@@ -383,35 +388,31 @@ void nebula_io_mshutdown(void)
 
 void nebula_io_request_start(void)
 {
-    request_id = nebula_request.id;
-    memset(counts, 0, sizeof(counts));
-    open_depth = 0;
-    events = 0;
-    events_dropped = 0;
+    memset(&current, 0, sizeof(current));
+    current.request_id = nebula_request.id;
     zend_hash_init(&transfers, 8, NULL, transfer_dtor, 0);
     zend_hash_init(&frame_ids, 64, NULL, NULL, 0);
-    last_count = 0;
     start_frames();
     start_events();
-    ready = true;
+    current.ready = true;
 }
 
 static void send_counts(void)
 {
     nebula_writer w;
     nebula_writer_init(&w, events_buf, sizeof(events_buf), NEBULA_MSG_CALL_STATS);
-    nebula_put_u64(&w, request_id);
+    nebula_put_u64(&w, current.request_id);
     bool any = false;
     for (size_t i = 0; i < NEBULA_WATCH_COUNT; i++) {
-        if (counts[i].calls == 0) {
+        if (current.counts[i].calls == 0) {
             continue;
         }
         size_t len = strlen(nebula_watches[i].display);
         nebula_put_str(&w, nebula_watches[i].display, len);
-        nebula_put_u64(&w, counts[i].calls);
-        nebula_put_u64(&w, counts[i].wall_ns);
-        nebula_put_u64(&w, counts[i].wall_ns);  /* self: these functions call no PHP code */
-        nebula_put_u64(&w, counts[i].max_ns);
+        nebula_put_u64(&w, current.counts[i].calls);
+        nebula_put_u64(&w, current.counts[i].wall_ns);
+        nebula_put_u64(&w, current.counts[i].wall_ns);  /* self: these functions call no PHP code */
+        nebula_put_u64(&w, current.counts[i].max_ns);
         nebula_put_u64(&w, 0);                  /* memory: not measured */
         any = true;
     }
@@ -423,28 +424,28 @@ static void send_counts(void)
 void nebula_io_request_end(uint64_t id)
 {
     (void)id;
-    if (!ready) {
+    if (!current.ready) {
         return;
     }
-    ready = false;
+    current.ready = false;
     flush_events();
     send_counts();
-    if (events_dropped > 0) {
+    if (current.events_dropped > 0) {
         /* An empty event of kind 0 carries the number of events left out, in its duration field. */
         start_events();
         nebula_put_u8(&events_writer, 0);
         nebula_put_u64(&events_writer, 0);
-        nebula_put_u64(&events_writer, events_dropped);
+        nebula_put_u64(&events_writer, current.events_dropped);
         nebula_put_u16(&events_writer, 0);
         nebula_put_str(&events_writer, "", 0);
         nebula_put_u16(&events_writer, 0);
         events_pending = 1;
         nebula_transport_send_control(&events_writer);
     }
-    for (int i = 0; i < open_depth; i++) {
+    for (int i = 0; i < current.open_depth; i++) {
         pending_free(&open_calls[i]);
     }
-    open_depth = 0;
+    current.open_depth = 0;
     zend_hash_destroy(&transfers);
     zend_hash_destroy(&frame_ids);
 }

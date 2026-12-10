@@ -108,29 +108,32 @@ bool nebula_is_outermost(zend_execute_data *ex)
  * Per PHP thread: threads of a ZTS build sample at the same time.
  */
 #define SAMPLE_BATCH_AGE_NS 100000000ULL
-ZEND_TLS uint8_t  batch[NEBULA_DGRAM_MAX];
-ZEND_TLS size_t   batch_used;
-ZEND_TLS unsigned batch_count;
-ZEND_TLS size_t   batch_lengths[NEBULA_SEND_MANY_MAX];
-ZEND_TLS uint64_t batch_since_ns;
+typedef struct {
+    uint8_t  bytes[NEBULA_DGRAM_MAX];  /* the datagrams, one after the other */
+    size_t   used;
+    unsigned count;
+    size_t   lengths[NEBULA_SEND_MANY_MAX];
+    uint64_t since_ns;                 /* when the oldest one was written */
+} sample_batch;
+ZEND_TLS sample_batch batch;
 ZEND_TLS zend_execute_data *frames[NEBULA_MAX_FRAMES];
 
 void nebula_samples_flush(bool wait_for_room)
 {
-    if (batch_count == 0) {
+    if (batch.count == 0) {
         return;
     }
     struct iovec datagrams[NEBULA_SEND_MANY_MAX];
     size_t offset = 0;
-    for (unsigned i = 0; i < batch_count; i++) {
-        datagrams[i].iov_base = batch + offset;
-        datagrams[i].iov_len = batch_lengths[i];
-        offset += batch_lengths[i];
+    for (unsigned i = 0; i < batch.count; i++) {
+        datagrams[i].iov_base = batch.bytes + offset;
+        datagrams[i].iov_len = batch.lengths[i];
+        offset += batch.lengths[i];
     }
     unsigned sent = 0;
-    for (int attempt = 0; sent < batch_count; attempt++) {
+    for (int attempt = 0; sent < batch.count; attempt++) {
         errno = 0;
-        int n = nebula_transport_send_many(datagrams + sent, batch_count - sent);
+        int n = nebula_transport_send_many(datagrams + sent, batch.count - sent);
         if (n > 0) {
             sent += (unsigned)n;
             continue;
@@ -143,25 +146,24 @@ void nebula_samples_flush(bool wait_for_room)
         struct timespec pause = {0, 100000};
         nanosleep(&pause, NULL);
     }
-    unsigned lost = batch_count - sent;
+    unsigned lost = batch.count - sent;
     /* They were counted as sent when they joined the batch. */
     nebula_request.samples -= lost;
     nebula_request.dropped += lost;
-    batch_count = 0;
-    batch_used = 0;
+    nebula_samples_discard();
 }
 
 void nebula_samples_discard(void)
 {
-    batch_count = 0;
-    batch_used = 0;
+    batch.count = 0;
+    batch.used = 0;
 }
 
 /* Writes the sample at the end of the batch; false when it does not fit in the room left. */
 static bool write_sample(uint32_t weight, uint32_t kept, bool truncated, uint64_t offset_ns)
 {
     nebula_writer w;
-    nebula_writer_init(&w, batch + batch_used, sizeof(batch) - batch_used, NEBULA_MSG_SAMPLE);
+    nebula_writer_init(&w, batch.bytes + batch.used, sizeof(batch.bytes) - batch.used, NEBULA_MSG_SAMPLE);
     nebula_put_u64(&w, nebula_request.id);
     nebula_put_u64(&w, offset_ns);
     nebula_put_u32(&w, weight);
@@ -182,8 +184,8 @@ static bool write_sample(uint32_t weight, uint32_t kept, bool truncated, uint64_
     if (w.overflow) {
         return false;
     }
-    batch_lengths[batch_count++] = w.len;
-    batch_used += w.len;
+    batch.lengths[batch.count++] = w.len;
+    batch.used += w.len;
     return true;
 }
 
@@ -205,7 +207,7 @@ bool nebula_send_sample(zend_execute_data *ex, uint32_t weight)
     uint64_t now = nebula_mono_ns();
     uint64_t offset_ns = now - nebula_request.start_mono_ns;
     if (!write_sample(weight, kept, truncated, offset_ns)) {
-        if (batch_count == 0) {
+        if (batch.count == 0) {
             return false; /* larger than a datagram */
         }
         nebula_samples_flush(false);
@@ -213,16 +215,16 @@ bool nebula_send_sample(zend_execute_data *ex, uint32_t weight)
             return false;
         }
     }
-    if (batch_count == 1) {
-        batch_since_ns = now;
+    if (batch.count == 1) {
+        batch.since_ns = now;
     }
     return true;
 }
 
 void nebula_samples_flush_if_due(void)
 {
-    if (batch_count == NEBULA_SEND_MANY_MAX ||
-        (batch_count > 0 && nebula_mono_ns() - batch_since_ns >= SAMPLE_BATCH_AGE_NS)) {
+    if (batch.count == NEBULA_SEND_MANY_MAX ||
+        (batch.count > 0 && nebula_mono_ns() - batch.since_ns >= SAMPLE_BATCH_AGE_NS)) {
         nebula_samples_flush(false);
     }
 }
