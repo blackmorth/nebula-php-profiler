@@ -1,0 +1,27 @@
+#ifndef NEBULA_TRIGGER_H
+#define NEBULA_TRIGGER_H
+
+#include <stdbool.h>
+#include <stddef.h>
+
+/*
+ * Whether a request asks to be profiled, from the values it carries: plain C, without PHP, so that it is tested
+ * on its own (tests/probe-unit/trigger_test.c). request.c finds the values, whatever the SAPI.
+ */
+
+/* A flag is set when present, not empty and not "0". */
+bool nebula_flag_set(const char *value);
+
+/*
+ * Whether the X-Nebula-Profile header or the nebula_profile cookie asks for a profile: when a trigger key is set,
+ * the value must be that key; otherwise any set flag will do. value and key may be NULL.
+ */
+bool nebula_trigger_wanted(const char *value, const char *key);
+
+/*
+ * The value of the cookie `name` in a Cookie header ("a=1; nebula_profile=on"), or NULL; *len is its length. The
+ * value points into cookies, unquoted and untrimmed, as the browser sent it.
+ */
+const char *nebula_cookie_value(const char *cookies, const char *name, size_t *len);
+
+#endif

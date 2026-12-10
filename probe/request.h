@@ -2,6 +2,7 @@
 #define NEBULA_REQUEST_H
 
 #include "php.h"
+#include "trigger.h"
 
 /*
  * What the probe reads of the request being served, whatever the SAPI: whether it asks to be profiled (the
@@ -14,8 +15,6 @@ char *nebula_request_label(void);
 /* An environment variable of the request (FPM passes them as FastCGI parameters), else of the process, or NULL. */
 char *nebula_request_env(const char *name);
 
-/* A flag is set when present, not empty and not "0". */
-bool nebula_flag_set(const char *value);
 bool nebula_is_frankenphp(void);
 /* Random bits from a per-thread generator, independent of PHP's random API. */
 uint64_t nebula_random_bits(void);

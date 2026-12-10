@@ -3,6 +3,7 @@
 #endif
 
 #include "request.h"
+#include "trigger.h"
 #include "php_nebula.h"
 #include "sampler.h"
 #include "SAPI.h"
@@ -29,11 +30,6 @@ uint64_t nebula_random_bits(void)
 static double next_random(void)
 {
     return (double)(nebula_random_bits() >> 11) / 9007199254740992.0;
-}
-
-bool nebula_flag_set(const char *value)
-{
-    return value && value[0] && strcmp(value, "0") != 0;
 }
 
 bool nebula_is_frankenphp(void)
@@ -111,19 +107,9 @@ static char *trigger_cookie(void)
     if (!cookies) {
         return NULL;
     }
-    char *found = NULL;
-    static const char name[] = "nebula_profile=";
-    for (char *p = cookies; *p && !found; ) {
-        while (*p == ' ' || *p == ';') {
-            p++;
-        }
-        const char *end = strchr(p, ';');
-        size_t len = end ? (size_t)(end - p) : strlen(p);
-        if (len >= sizeof(name) - 1 && strncmp(p, name, sizeof(name) - 1) == 0) {
-            found = estrndup(p + sizeof(name) - 1, len - (sizeof(name) - 1));
-        }
-        p += len;
-    }
+    size_t len;
+    const char *value = nebula_cookie_value(cookies, "nebula_profile", &len);
+    char *found = value ? estrndup(value, len) : NULL;
     efree(cookies);
     return found;
 }
@@ -133,8 +119,7 @@ static bool trigger_matches(char *value)
     if (!value) {
         return false;
     }
-    const char *key = NEBULA_G(trigger_key);
-    bool wanted = (key && key[0]) ? strcmp(value, key) == 0 : nebula_flag_set(value);
+    bool wanted = nebula_trigger_wanted(value, NEBULA_G(trigger_key));
     efree(value);
     return wanted;
 }
