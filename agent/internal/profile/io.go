@@ -68,25 +68,26 @@ func (s *Store) IO(sel Selector) IOReport {
 	defer s.mu.Unlock()
 	requests := s.selected(sel)
 	report := IOReport{Totals: []IOTotal{}, Groups: []IOGroup{}, Events: []IOEvent{}}
+	type groupKey struct{ kind, fingerprint string }
+	type placeKey struct {
+		group  groupKey
+		origin string
+	}
 	totals := map[string]*IOTotal{}
-	groups := map[string]*IOGroup{}
-	origins := map[string]map[string]int{} // group key -> origin -> runs
+	groups := map[groupKey]*IOGroup{}
+	origins := map[groupKey]map[string]int{} // origin -> runs
 	for _, r := range requests {
 		report.Dropped += r.EventsDropped
-		perRequest := map[string]int{} // group key -> runs in this request
-		perPlace := map[string]int{}   // group key + origin -> runs in this request
-		for _, e := range r.events {
+		derived := s.derivedEvents(r)
+		perRequest := map[groupKey]int{} // runs in this request
+		perPlace := map[placeKey]int{}   // runs in this request from one place
+		for i, e := range r.events {
 			kind := kindNames[e.Kind]
 			if kind == "" {
 				continue
 			}
-			stack := make([]string, len(e.Frames))
-			for i, id := range e.Frames {
-				stack[i] = r.frames[id]
-			}
-			origin := originOf(stack, s.appNamespaces)
-			fp := Fingerprint(e.Kind, e.Label)
-			key := kind + "\x00" + fp
+			fp, origin := derived[i].fingerprint, derived[i].origin
+			key := groupKey{kind, fp}
 
 			t := totals[kind]
 			if t == nil {
@@ -113,8 +114,9 @@ func (s *Store) IO(sel Selector) IOReport {
 			}
 			perRequest[key]++
 			g.MaxPerRequest = max(g.MaxPerRequest, perRequest[key])
-			perPlace[key+"\x00"+origin]++
-			if perPlace[key+"\x00"+origin] >= RepeatedAt {
+			place := placeKey{key, origin}
+			perPlace[place]++
+			if perPlace[place] >= RepeatedAt {
 				g.Repeated = true
 			}
 			origins[key][origin]++
@@ -122,7 +124,7 @@ func (s *Store) IO(sel Selector) IOReport {
 			if len(requests) == 1 {
 				report.Events = append(report.Events, IOEvent{
 					RequestID: FormatID(r.ID), Kind: kind, Label: e.Label, Fingerprint: fp, OffsetNs: e.OffsetNs,
-					DurationNs: e.DurationNs, Status: e.Status, Origin: origin, Stack: stack,
+					DurationNs: e.DurationNs, Status: e.Status, Origin: origin, Stack: r.eventStack(e),
 				})
 			}
 		}
@@ -148,6 +150,33 @@ func (s *Store) IO(sel Selector) IOReport {
 		return a.Fingerprint < b.Fingerprint
 	})
 	return report
+}
+
+// eventDerived is what the I/O view works out of an event: its group and the code that made it.
+type eventDerived struct{ fingerprint, origin string }
+
+// derivedEvents works out the fingerprint and origin of the request's events once each, rather than on every
+// view: normalising SQL takes several regular expressions. They are worked out again when the application's
+// namespaces change, which moves the origins.
+func (s *Store) derivedEvents(r *Request) []eventDerived {
+	if r.derivedOfApp != s.appVersion {
+		r.derived = r.derived[:0]
+		r.derivedOfApp = s.appVersion
+	}
+	for i := len(r.derived); i < len(r.events); i++ {
+		e := r.events[i]
+		r.derived = append(r.derived, eventDerived{Fingerprint(e.Kind, e.Label), originOf(r.eventStack(e), s.appNamespaces)})
+	}
+	return r.derived
+}
+
+// eventStack names the frames of an event, innermost first.
+func (r *Request) eventStack(e protocol.Event) []string {
+	stack := make([]string, len(e.Frames))
+	for i, id := range e.Frames {
+		stack[i] = r.frames[id]
+	}
+	return stack
 }
 
 // failed: status 1 is a failed call (an exception, false returned, no HTTP response), 400 and up an HTTP error.

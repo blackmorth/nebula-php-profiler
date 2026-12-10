@@ -90,6 +90,9 @@ type Request struct {
 	facts  map[string]string // settings of the PHP that ran it, see protocol.Facts
 	frames map[uint32]string // frame names the events refer to
 	events []protocol.Event  // queries, HTTP calls and file accesses, in order
+	// derived holds the fingerprint and origin of the first events, see derivedEvents.
+	derived      []eventDerived
+	derivedOfApp uint64
 	// EventsDropped counts the events the probe or the agent left out past their limit; they are still counted
 	// in the call counts.
 	EventsDropped uint64

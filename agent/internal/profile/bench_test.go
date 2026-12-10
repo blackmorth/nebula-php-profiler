@@ -103,3 +103,27 @@ func BenchmarkLoad(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkIO groups the events of 50 requests of 2000 queries each, half of them a loop (N+1).
+func BenchmarkIO(b *testing.B) {
+	s := NewStore(100)
+	for id := uint64(1); id <= 50; id++ {
+		s.Apply(&protocol.RequestBegin{RequestID: id, Method: "GET", URI: "/list"})
+		s.Apply(&protocol.Frames{RequestID: id, Entries: []protocol.Frame{{ID: 0, Name: "{main}"}, {ID: 1, Name: "App\\Controller::list"}, {ID: 2, Name: "Doctrine\\DBAL\\Connection::executeQuery"}}})
+		events := make([]protocol.Event, 0, 2000)
+		for i := 0; i < 2000; i++ {
+			label := fmt.Sprintf("SELECT * FROM author WHERE id = %d AND name = 'x%d'", i, i)
+			if i%2 == 0 {
+				label = "SELECT name FROM post WHERE author_id = ?"
+			}
+			events = append(events, protocol.Event{Kind: protocol.KindSQL, OffsetNs: uint64(i) * 1000, DurationNs: 50_000, Label: label, Frames: []uint32{2, 1, 0}})
+		}
+		s.Apply(&protocol.Events{RequestID: id, Entries: events})
+		s.Apply(&protocol.RequestEnd{RequestID: id, WallNs: 100_000_000})
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		s.IO(Selector{})
+	}
+}
