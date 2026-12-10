@@ -363,6 +363,18 @@ static int frankenphp_deactivate(void)
     return frankenphp_deactivate_next ? frankenphp_deactivate_next() : SUCCESS;
 }
 
+/*
+ * A command-line PHP profiles only when NEBULA_PROFILE is set or nebula.sample_rate draws it: it has no request
+ * headers nor cookies. Without either at startup, a script (composer, a console command) never profiles, and
+ * call_stats does not register its observer, which slows every function call. (A script that sets
+ * NEBULA_PROFILE itself before nebula_start() gets profiles without call counts.)
+ */
+static bool profiles_possible(void)
+{
+    bool cli = strcmp(sapi_module.name, "cli") == 0 || strcmp(sapi_module.name, "phpdbg") == 0;
+    return !cli || flag_set(getenv("NEBULA_PROFILE")) || NEBULA_G(sample_rate) > 0;
+}
+
 static PHP_MINIT_FUNCTION(nebula)
 {
     REGISTER_INI_ENTRIES();
@@ -373,7 +385,7 @@ static PHP_MINIT_FUNCTION(nebula)
         sapi_module.activate = frankenphp_activate;
         sapi_module.deactivate = frankenphp_deactivate;
     }
-    if (NEBULA_G(enabled) && NEBULA_G(call_stats)) {
+    if (NEBULA_G(enabled) && NEBULA_G(call_stats) && profiles_possible()) {
         nebula_callstats_minit();
     }
     if (NEBULA_G(enabled) && NEBULA_G(io_events)) {

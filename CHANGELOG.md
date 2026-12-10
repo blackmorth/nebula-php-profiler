@@ -6,7 +6,9 @@ Performance.
 
 - `call_stats=1` under PHP-FPM, Apache, CGI and the built-in server: requests that are not profiled no longer
   run the observer's handlers; the engine asks again in each request, so a profiled request is still counted
-  in full. CLI scripts and FrankenPHP keep observing every function, for the profiles nebula_start() begins.
+  in full. CLI scripts and FrankenPHP keep observing every function, for the profiles nebula_start() begins;
+  a CLI script started without `NEBULA_PROFILE` and with `sample_rate=0` cannot profile, and registers no
+  observer: `call_stats=1` in php.ini no longer slows composer or console commands.
 - `call_stats=1`, profiled: calls are timed with the CPU's counter (TSC, or the arm64 generic timer) turned into
   nanoseconds at the end of the request, and find their entry through a slot of the runtime cache instead of a
   hash lookup: about 40% faster on call-heavy code.
