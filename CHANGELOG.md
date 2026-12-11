@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.0
 
 - Profiles of the services a request calls: `nebula_propagation_headers()` gives the headers that make a called
   PHP service profile its part, linked to the caller (`X-Nebula-Parent`, reported as the `parent` fact).

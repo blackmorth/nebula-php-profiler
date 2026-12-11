@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Nebula PHP Profiler",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Profiles the pages of your PHP site with Nebula: one click to profile a tab or a single page, then open its profile.",
   "homepage_url": "https://github.com/blackmorth/nebula-php-profiler",
   "icons": {
