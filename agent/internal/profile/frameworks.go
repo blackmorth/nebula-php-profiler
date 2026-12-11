@@ -18,7 +18,9 @@ type frameworkRule struct {
 	warmup bool
 }
 
-func prefix(p string) func(string) bool { return func(f string) bool { return strings.HasPrefix(f, p) } }
+func prefix(p string) func(string) bool {
+	return func(f string) bool { return strings.HasPrefix(f, p) }
+}
 
 func anyOf(matches ...func(string) bool) func(string) bool {
 	return func(f string) bool {
@@ -37,7 +39,9 @@ var frameworkRules = []frameworkRule{
 		title:  "Doctrine reads the mapping of the entities on every request",
 		detail: "Loading the metadata of the entities (attributes, XML) instead of reading it from a cache takes ",
 		fix:    "Give Doctrine a metadata cache that lasts between requests: in Symfony, the prod environment sets one (doctrine.orm.metadata_cache_driver); elsewhere, setMetadataCache() with an APCu or file PSR-6 pool."},
-	{id: "doctrine-proxies", match: func(f string) bool { return strings.HasPrefix(f, "Doctrine\\") && strings.HasSuffix(f, "::generateProxyClass") },
+	{id: "doctrine-proxies", match: func(f string) bool {
+		return strings.HasPrefix(f, "Doctrine\\") && strings.HasSuffix(f, "::generateProxyClass")
+	},
 		minShare: 0.01, highShare: 0.10, warmup: true,
 		title:  "Doctrine generates proxy classes during requests",
 		detail: "Writing the proxy classes of the entities takes ",
