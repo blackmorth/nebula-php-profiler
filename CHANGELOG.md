@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.0
 
 - PHP errors and exceptions: an **Errors** view lists the warnings, notices, deprecations, fatal errors and
   exceptions of the selection, one row per place with its count, message and call stack. The probe records them
