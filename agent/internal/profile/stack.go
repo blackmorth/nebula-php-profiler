@@ -39,6 +39,7 @@ type TimelinePoint struct {
 	OffsetNs uint64 // since the start of the request
 	Weight   uint32 // timer ticks it stands for
 	Stack    *Stack
+	Memory   uint64 // memory in use when the sample was taken, 0 when the probe did not say
 }
 
 // stackSeed seeds the hashes of Request.stackIndex.

@@ -50,6 +50,11 @@ type savedRequest struct {
 	// Timeline: offset, weight and index in Stacks of each sample, in order.
 	Timeline          [][3]uint64 `json:"timeline,omitempty"`
 	TimelineTruncated bool        `json:"timeline_truncated,omitempty"`
+	// TimelineMemory is the memory in use at each sample of Timeline; StartMemory and EndMemory at the first
+	// and the last sample, which the timeline may not hold.
+	TimelineMemory []uint64 `json:"timeline_memory,omitempty"`
+	StartMemory    uint64   `json:"start_memory,omitempty"`
+	EndMemory      uint64   `json:"end_memory,omitempty"`
 }
 
 func toSaved(r *Request) *savedRequest {
@@ -69,7 +74,9 @@ func toSaved(r *Request) *savedRequest {
 	}
 	for _, p := range r.timeline {
 		out.Timeline = append(out.Timeline, [3]uint64{p.OffsetNs, uint64(p.Weight), index[p.Stack]})
+		out.TimelineMemory = append(out.TimelineMemory, p.Memory)
 	}
+	out.StartMemory, out.EndMemory = r.firstMemory, r.lastMemory
 	out.TimelineTruncated = r.TimelineTruncated
 	for k, c := range r.calls {
 		copied := *c
@@ -95,15 +102,19 @@ func fromSaved(s *savedRequest) *Request {
 		// A request saved before its end will never end: its process was gone.
 		Superseded: !s.Done,
 		stackIndex: make(map[uint64]*Stack, len(s.Stacks)), calls: s.Calls, frames: s.Frames, events: s.Events, errorSites: s.ErrorSites,
-		saved: true, begun: true, inHistory: true,
+		saved: true, begun: true, inHistory: true, firstMemory: s.StartMemory, lastMemory: s.EndMemory,
 	}
 	for _, st := range s.Stacks {
 		r.addStack(st, framesHash(st.Frames))
 		r.ticks += st.Ticks
 	}
-	for _, p := range s.Timeline {
+	for i, p := range s.Timeline {
 		if p[2] < uint64(len(s.Stacks)) {
-			r.timeline = append(r.timeline, TimelinePoint{OffsetNs: p[0], Weight: uint32(p[1]), Stack: s.Stacks[p[2]]})
+			point := TimelinePoint{OffsetNs: p[0], Weight: uint32(p[1]), Stack: s.Stacks[p[2]]}
+			if i < len(s.TimelineMemory) {
+				point.Memory = s.TimelineMemory[i]
+			}
+			r.timeline = append(r.timeline, point)
 		}
 	}
 	r.TimelineTruncated = s.TimelineTruncated

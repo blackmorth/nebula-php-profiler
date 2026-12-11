@@ -1,6 +1,6 @@
 // The timeline of one request: its stacks over time, its queries and calls below.
 
-import { $, api, el, fmtNs, state } from './core.js';
+import { $, api, el, fmtBytes, fmtNs, state } from './core.js';
 import { frameColor, libraryOf, shortName } from './names.js';
 import { KIND_LABELS } from './io.js';
 
@@ -9,6 +9,8 @@ const timeline = { data: null, id: null, start: 0, end: 1, boxes: [], drag: null
 const TL_ROW = 16;
 
 const LANE = 14;
+
+const MEMORY_LANE = 40;
 
 const KIND_COLORS = { sql: '#93b4ff', http: '#c4a5ff', file: '#e5d27a', cache: '#6ee7c8', queue: '#fdba74', exec: '#fda4af', sleep: '#a8b3c2' };
 
@@ -68,7 +70,9 @@ function drawTimeline() {
   const AXIS = 20;
   const flameTop = AXIS;
   const lanesTop = flameTop + depth * TL_ROW + 10;
-  const height = lanesTop + kinds.length * (LANE + 4) + 6;
+  const memory = data.samples.filter((p) => p.memory);
+  const memoryTop = lanesTop + kinds.length * (LANE + 4) + 4;
+  const height = memoryTop + (memory.length ? MEMORY_LANE + 4 : 0) + 6;
   canvas.width = width * dpr; canvas.height = height * dpr; canvas.style.height = height + 'px';
   ctx.scale(dpr, dpr);
   ctx.font = '11px ' + getComputedStyle(document.body).getPropertyValue('--mono');
@@ -121,6 +125,34 @@ function drawTimeline() {
     ctx.fillStyle = '#e6e9ef';
     ctx.fillText(KIND_LABELS[k] || k, 3, y + LANE / 2);
   });
+  if (memory.length) drawMemory(ctx, memory, memoryTop, width, x);
+}
+
+// drawMemory plots the memory in use at each sample, on a scale from the lowest to the highest of the request:
+// a line that only climbs is memory the request keeps.
+function drawMemory(ctx, memory, top, width, x) {
+  const low = Math.min(...memory.map((p) => p.memory));
+  const high = Math.max(...memory.map((p) => p.memory));
+  const y = (m) => top + MEMORY_LANE - 2 - (high > low ? (m - low) / (high - low) : 0.5) * (MEMORY_LANE - 4);
+  ctx.fillStyle = '#1b2028';
+  ctx.fillRect(0, top, width, MEMORY_LANE);
+  ctx.strokeStyle = '#f472b6';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  memory.forEach((p, i) => {
+    const px = x(p.offset_ns);
+    if (i === 0) ctx.moveTo(px, y(p.memory)); else ctx.lineTo(px, y(p.memory));
+  });
+  ctx.stroke();
+  ctx.lineWidth = 1;
+  ctx.fillStyle = '#e6e9ef';
+  ctx.fillText(`Memory ${fmtBytes(low)} – ${fmtBytes(high)}`, 3, top + 8);
+  timeline.boxes.push({ x: 0, y: top, w: width, h: MEMORY_LANE, memory, at: (px) => {
+    const ns = timeline.start + px / width * (timeline.end - timeline.start);
+    let near = memory[0];
+    for (const p of memory) if (Math.abs(p.offset_ns - ns) < Math.abs(near.offset_ns - ns)) near = p;
+    return near;
+  } });
 }
 
 function niceStep(raw) {
@@ -143,7 +175,13 @@ function showTimelineTooltip(ev) {
   const tt = $('#tooltip');
   const b = timeline.drag ? null : timelineHit(ev);
   if (!b) { tt.hidden = true; return; }
-  if (b.span) {
+  if (b.memory) {
+    const p = b.at(ev.clientX - $('#timeline').getBoundingClientRect().left);
+    tt.replaceChildren(el('div', { class: 'fn' }, 'Memory in use'), el('dl', {},
+      el('dt', {}, 'At'), el('dd', {}, fmtNs(p.offset_ns)),
+      el('dt', {}, 'Memory'), el('dd', {}, fmtBytes(p.memory)),
+      el('dt', {}, 'Since start'), el('dd', {}, (p.memory >= b.memory[0].memory ? '+' : '−') + fmtBytes(Math.abs(p.memory - b.memory[0].memory)))));
+  } else if (b.span) {
     tt.replaceChildren(el('div', { class: 'fn' }, b.span.name), el('dl', {},
       el('dt', {}, 'From'), el('dd', {}, fmtNs(b.span.start)),
       el('dt', {}, 'Duration'), el('dd', {}, fmtNs(b.span.end - b.span.start))));

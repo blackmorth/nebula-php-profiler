@@ -59,11 +59,14 @@ type Summary struct {
 	CPUNs         uint64 `json:"cpu_ns"`
 	SampledWallNs uint64 `json:"sampled_wall_ns"`
 	PeakMemory    uint64 `json:"peak_memory"`
-	Samples       uint64 `json:"samples"`
-	Dropped       uint64 `json:"dropped"`
-	Functions     int    `json:"functions_counted"`
-	Queries       int    `json:"queries"`    // SQL events
-	HTTPCalls     int    `json:"http_calls"` // HTTP events
+	// StartMemory and EndMemory are the memory in use at the first and the last sample.
+	StartMemory uint64 `json:"start_memory,omitempty"`
+	EndMemory   uint64 `json:"end_memory,omitempty"`
+	Samples     uint64 `json:"samples"`
+	Dropped     uint64 `json:"dropped"`
+	Functions   int    `json:"functions_counted"`
+	Queries     int    `json:"queries"`    // SQL events
+	HTTPCalls   int    `json:"http_calls"` // HTTP events
 	// Metrics are the application's own counters, nebula_count(); absent when it counted nothing.
 	Metrics map[string]uint64 `json:"metrics,omitempty"`
 	// Errors counts the PHP errors raised (warnings, deprecations...), Exceptions the throws; Fatal marks an
@@ -85,7 +88,7 @@ func summarize(r *Request, now time.Time) Summary {
 		Errors: errors, Exceptions: exceptions, Fatal: fatal, Parent: r.facts["parent"],
 		ID: FormatID(r.ID), PID: r.PID, SAPI: r.SAPI, Method: r.Method, URI: r.URI, Endpoint: r.Endpoint,
 		Start: r.Start, Done: r.Done, State: r.State(now), ElapsedNs: elapsed, Status: r.Status, WallNs: r.WallNs, CPUNs: r.CPUNs,
-		SampledWallNs: r.SampledWallNs(), PeakMemory: r.PeakMemory, Samples: r.Samples, Dropped: r.Dropped,
+		SampledWallNs: r.SampledWallNs(), PeakMemory: r.PeakMemory, StartMemory: r.firstMemory, EndMemory: r.lastMemory, Samples: r.Samples, Dropped: r.Dropped,
 		Functions: len(r.calls), Queries: r.countKind(protocol.KindSQL), HTTPCalls: r.countKind(protocol.KindHTTP),
 		Metrics: maps.Clone(r.metrics), // encoded after the store's lock is released
 	}

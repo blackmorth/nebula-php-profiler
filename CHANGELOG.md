@@ -6,6 +6,10 @@
   hydration, lazy loading of relations, costly flush), Eloquent hydration, Laravel config and route caches,
   Blade, Twig and the Symfony container compiled during requests, debug toolbars left on. Caches that a
   deployment fills are reported as expected in development.
+- Memory: the timeline draws the memory in use at each sample (kept in saved profiles, `memory` in
+  `/api/timeline`); requests report `start_memory` and `end_memory`. Recommendations for a worker that leaks
+  between requests (the memory each request starts with grows steadily, with the code that allocates most) and
+  for a request that gains 32 MB or more.
 
 ## 1.8.0
 

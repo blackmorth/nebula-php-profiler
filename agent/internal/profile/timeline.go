@@ -19,6 +19,7 @@ type TimelineSample struct {
 	OffsetNs   uint64 `json:"offset_ns"`
 	DurationNs uint64 `json:"duration_ns"`
 	Stack      int    `json:"stack"`
+	Memory     uint64 `json:"memory,omitempty"` // in use at the sample
 }
 
 // Timeline returns the timeline of one request, or false when it is unknown.
@@ -43,7 +44,7 @@ func (s *Store) Timeline(id uint64, groupLibs bool) (Timeline, bool) {
 			index[p.Stack] = i
 			t.Stacks = append(t.Stacks, frames)
 		}
-		t.Samples = append(t.Samples, TimelineSample{OffsetNs: p.OffsetNs, DurationNs: uint64(p.Weight) * r.IntervalNs, Stack: i})
+		t.Samples = append(t.Samples, TimelineSample{OffsetNs: p.OffsetNs, DurationNs: uint64(p.Weight) * r.IntervalNs, Stack: i, Memory: p.Memory})
 		if !r.Done {
 			t.WallNs = max(t.WallNs, p.OffsetNs)
 		}

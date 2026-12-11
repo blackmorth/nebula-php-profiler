@@ -58,8 +58,9 @@ type Request struct {
 	ticks      uint64 // sum of the stacks' Ticks
 	calls      map[string]*protocol.CallStat
 	lastCPUNs  uint64
-	// lastMemory is the memory usage at the previous sample; 0 before the first one.
-	lastMemory uint64
+	// firstMemory and lastMemory are the memory usage at the first and the latest sample; 0 before the first one.
+	// The first is what the request started with: in a worker, what the requests before it left.
+	firstMemory, lastMemory uint64
 
 	timeline []TimelinePoint
 	// TimelineTruncated: samples past maxTimelinePoints are not in the timeline.
@@ -239,10 +240,13 @@ func (s *Store) applySample(m *protocol.Sample) {
 		st.MemBytes += m.Memory - r.lastMemory
 	}
 	if m.Memory > 0 {
+		if r.firstMemory == 0 {
+			r.firstMemory = m.Memory
+		}
 		r.lastMemory = m.Memory
 	}
 	if len(r.timeline) < maxTimelinePoints {
-		r.timeline = append(r.timeline, TimelinePoint{OffsetNs: m.OffsetNs, Weight: m.Weight, Stack: st})
+		r.timeline = append(r.timeline, TimelinePoint{OffsetNs: m.OffsetNs, Weight: m.Weight, Stack: st, Memory: m.Memory})
 	} else {
 		r.TimelineTruncated = true
 	}

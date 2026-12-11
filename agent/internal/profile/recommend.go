@@ -60,6 +60,8 @@ func (s *Store) Recommendations(sel Selector) []Recommendation {
 	f.waits()
 	f.phpErrors()
 	f.exceptionLoops()
+	f.workerMemoryLeak()
+	f.requestMemoryGrowth()
 
 	out := f.found
 	sort.SliceStable(out, func(i, j int) bool {

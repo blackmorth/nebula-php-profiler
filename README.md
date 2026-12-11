@@ -423,7 +423,9 @@ nebula run --assert .nebula.yaml --var base=http://127.0.0.1:8000 -n 3 login.htt
   Doctrine reading its mapping or generating proxies on every request, hydrating many rows, loading relations
   one by one or comparing many entities on flush; Eloquent hydrating many models; Laravel without its config or
   route cache; Blade, Twig or the Symfony container compiled during requests; a debug toolbar (Debugbar,
-  Telescope, Clockwork, the Symfony profiler) left on. Caches filled at deployment are expected with
+  Telescope, Clockwork, the Symfony profiler) left on. Memory: a worker whose requests each start with more
+  memory than the one before (a leak between jobs, judged from 5 requests of a process), and a request that
+  gains 32 MB or more while it runs. Caches filled at deployment are expected with
   `APP_ENV=dev` or `local`, and reported as such. Each one says what it costs per request when that can be
   measured, and how to fix it.
 - **Flame graph**: wider is slower. Click a frame to zoom, type in the search box to highlight a function.
@@ -447,8 +449,8 @@ nebula run --assert .nebula.yaml --var base=http://127.0.0.1:8000 -n 3 login.htt
   ![Errors view: a fatal error, a warning, exceptions caught in a loop and a deprecation raised 300 times](docs/images/errors.png)
 
 - **Timeline**: one request over time, as a flame chart: the call stack at each moment, above lanes with its
-  queries, calls and sleeps on the same axis (failures in red). Wheel to zoom, drag to move, double-click a
-  frame to fit it.
+  queries, calls and sleeps on the same axis (failures in red), and the memory in use at each sample. Wheel to
+  zoom, drag to move, double-click a frame to fit it.
 - **Functions**: self time (spent in the function itself), inclusive time (with what it called) and CPU time,
   all sampled, and the memory allocated while each ran; with `nebula.call_stats=1`, also the exact number of
   calls, the time per call and the slowest call.
