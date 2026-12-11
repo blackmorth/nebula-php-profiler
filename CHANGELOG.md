@@ -13,6 +13,9 @@
 - GitHub Action (`integrations/github-action`): profiles URLs and scenarios in a job, checks their budgets and
   reports in the job summary and in one pull request comment, updated on each push. `nebula curl` and
   `nebula run` take `--markdown FILE` for that report.
+- Comparison with the base branch: the action keeps the measures of branch builds as an artifact and, on a pull
+  request, compares each request with the last build of its base (time, CPU, memory, the counts that changed,
+  the functions whose self time changed most). `nebula curl` and `nebula run` take `--save` and `--baseline`.
 
 ## 1.7.0
 

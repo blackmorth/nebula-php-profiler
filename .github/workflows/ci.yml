@@ -93,6 +93,7 @@ jobs:
           runs: 3
           comment: "false"
           fail-on-budget: "false"
+          artifact: nebula-action-test
       - name: the report holds the budget that passed and the one exceeded
         env:
           PASSED: ${{ steps.budgets.outputs.passed }}
@@ -102,3 +103,29 @@ jobs:
           grep -q '^### GET /fast — pass' "$REPORT"
           grep -q '^### GET /slow — \*\*FAIL\*\*' "$REPORT"
           grep -q '| `wall < 10ms` | .* | \*\*FAIL\*\* |' "$REPORT"
+      - name: a base where GET /slow took half the time
+        env:
+          MEASURES: ${{ steps.budgets.outputs.measures }}
+        run: |
+          python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); d["requests"]["GET /slow"]["metrics"]["wall"] /= 2; json.dump(d, open(sys.argv[2], "w"))' \
+            "$MEASURES" "$RUNNER_TEMP/base.json"
+      - id: compared
+        uses: ./integrations/github-action
+        with:
+          urls: |
+            http://127.0.0.1:8095/fast
+            http://127.0.0.1:8095/slow
+          budgets: tests/github-action/budgets.yaml
+          key: secret
+          runs: 3
+          comment: "false"
+          fail-on-budget: "false"
+          baseline: "false"
+          baseline-file: ${{ runner.temp }}/base.json
+      - name: the report compares each request with the base
+        env:
+          REPORT: ${{ steps.compared.outputs.report }}
+        run: |
+          cat "$REPORT"
+          grep -q '^### GET /slow — \*\*FAIL\*\* · \*\*[0-9]*% slower\*\* than the base' "$REPORT"
+          grep -q '^| `wall` | .* | +[0-9]*% |' "$REPORT"

@@ -20,7 +20,7 @@ func TestMarkdownReport(t *testing.T) {
 		Link:            "https://nebula.example.org/#flame&request=7",
 	}
 	var b strings.Builder
-	writeMarkdown(&b, "GET /cart", m, assert.Check(rules, "GET /cart", m.Metrics), 5)
+	writeMarkdown(&b, "GET /cart", m, assert.Check(rules, "GET /cart", m.Metrics), 5, nil)
 	want := "### GET /cart — **FAIL**\n\n" +
 		"HTTP 200 · 120.0 ms (median of 5) · CPU 80.0 ms · memory 4.0 MB · 3 SQL queries in 20.0 ms · loops 1\n\n" +
 		"| Budget | Measured | |\n|---|---|---|\n" +

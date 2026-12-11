@@ -284,7 +284,8 @@ Metrics: `wall`, `cpu`, `memory`, `loops`, `errors` (PHP warnings, notices, depr
 `nebula_count()`. Times take `ns`, `us`, `ms`, `s`;
 memory `KB`, `MB`, `GB`. `-n 5` sends five requests and checks the median one; `-X`, `-d` and `-H` set the
 method, body and headers; `--json` prints the measures for other tools, `--markdown FILE` appends the
-report as Markdown.
+report as Markdown. `--save FILE` keeps the measures of the requests, and `--baseline FILE` compares the
+Markdown report with them: the build of a pull request with the one of its base branch.
 
 #### GitHub Action
 
@@ -293,7 +294,13 @@ from the image or the package), writes the report in the job summary and keeps o
 pull request:
 
 ```yaml
+on:
+  push:
+    branches: [main]            # keeps the measures the pull requests compare with
+  pull_request:
 permissions:
+  contents: read
+  actions: read                 # to fetch the measures of the base branch
   pull-requests: write          # for the comment
 steps:
   # … start the application with the probe, and nebula-agent
@@ -307,11 +314,20 @@ steps:
       key: ${{ secrets.NEBULA_TRIGGER_KEY }}
 ```
 
-Each request gets a section: its time, queries and calls, a table of its budgets and the problems found. The
+Each request gets a section: its time, queries and calls, a table of its budgets, its comparison with the base
+branch and the problems found. The
 step fails when a budget is exceeded (`fail-on-budget: false` keeps it green); the outputs `passed` and `report`
 (the Markdown file) are there for later steps. Other inputs: `agent` (`http://127.0.0.1:8082`), `runs` (5,
 budgets apply to the median), `comment` (`false` for the summary only). Pull requests from forks get a
 read-only token: the comment needs `pull_request_target` or stays off, the summary works either way.
+
+To compare, the action keeps the measures as an artifact when it runs on a branch (run it on pushes to the main
+branch too) and, on a pull request, fetches those of the last build of the base branch (`actions: read`
+permission). The report then shows time, CPU and memory against the base, the other metrics that changed (two
+more queries, a new loop) and the five functions whose self time changed most; a request 20% and 1 ms slower
+than the base is flagged in its title. The figures come from shared CI runners: take the median of several
+runs (`runs`) and read a flag as a lead, not a verdict. `baseline: false` turns it off, `baseline-file` gives
+other measures to compare with.
 
 ### Alerts
 

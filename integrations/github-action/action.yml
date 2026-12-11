@@ -31,6 +31,18 @@ inputs:
   fail-on-budget:
     description: Fail the step when a budget is exceeded.
     default: "true"
+  baseline:
+    description: >
+      Compare with the base branch: on a pull request, the report compares each request with its measures in
+      the last build of the base branch; on any other event, the measures are kept as an artifact for that.
+      Needs actions read permission.
+    default: "true"
+  baseline-file:
+    description: Measures to compare with (from the measures output of an earlier run) instead of the base branch's.
+    default: ""
+  artifact:
+    description: Name of the artifact holding the measures; change it when a workflow uses the action twice.
+    default: nebula-measures
   version:
     description: >
       Version of the nebula command to download, such as 1.8.0. Empty takes the version of the action's tag;
@@ -47,6 +59,9 @@ outputs:
   report:
     description: Path of the Markdown report.
     value: ${{ steps.measure.outputs.report }}
+  measures:
+    description: Path of the measures of this run, a baseline for later ones.
+    value: ${{ steps.measure.outputs.measures }}
 
 runs:
   using: composite
@@ -58,9 +73,19 @@ runs:
         ACTION_REF: ${{ github.action_ref }}
       run: bash "$GITHUB_ACTION_PATH/install.sh"
 
+    - id: base
+      if: inputs.baseline-file == '' && inputs.baseline == 'true' && github.base_ref != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        BASE_REF: ${{ github.base_ref }}
+        ARTIFACT: ${{ inputs.artifact }}
+      run: bash "$GITHUB_ACTION_PATH/baseline.sh"
+
     - id: measure
       shell: bash
       env:
+        BASELINE: ${{ inputs.baseline-file || steps.base.outputs.measures }}
         NEBULA: ${{ steps.install.outputs.nebula }}
         URLS: ${{ inputs.urls }}
         SCENARIO: ${{ inputs.scenario }}
@@ -69,6 +94,13 @@ runs:
         NEBULA_TRIGGER_KEY: ${{ inputs.key }}
         RUNS: ${{ inputs.runs }}
       run: bash "$GITHUB_ACTION_PATH/measure.sh"
+
+    - if: inputs.baseline == 'true' && github.base_ref == ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ steps.measure.outputs.measures }}
+        overwrite: true
 
     - if: inputs.comment == 'true' && github.event.pull_request.number
       shell: bash

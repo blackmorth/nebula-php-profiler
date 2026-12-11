@@ -25,7 +25,8 @@ func appendMarkdown(path string, write func(io.Writer)) {
 	}
 }
 
-func writeMarkdown(w io.Writer, title string, m measure, results []assert.Result, runs int) {
+// writeMarkdown reports one request; with a baseline (nil without --baseline), it compares it with the base.
+func writeMarkdown(w io.Writer, title string, m measure, results []assert.Result, runs int, baseline *savedMeasures) {
 	verdict := "pass"
 	for _, r := range results {
 		if !r.Passed {
@@ -34,6 +35,18 @@ func writeMarkdown(w io.Writer, title string, m measure, results []assert.Result
 	}
 	if len(results) == 0 {
 		verdict = "no budget"
+	}
+	var c *comparison
+	if baseline != nil {
+		if base, ok := baseline.Requests[title]; ok {
+			compared := compare(base, m)
+			c = &compared
+			if v := c.verdict(); v != "" {
+				verdict += " · " + v
+			}
+		} else {
+			verdict += " · new, not measured on the base"
+		}
 	}
 	fmt.Fprintf(w, "### %s — %s\n\n", cell(title), verdict)
 
@@ -66,6 +79,9 @@ func writeMarkdown(w io.Writer, title string, m measure, results []assert.Result
 		}
 		fmt.Fprintln(w)
 	}
+	if c != nil {
+		writeComparison(w, *c)
+	}
 	for _, r := range m.Recommendations {
 		fmt.Fprintf(w, "- %s: %s\n", r.Severity, cell(r.Title))
 	}
@@ -76,6 +92,37 @@ func writeMarkdown(w io.Writer, title string, m measure, results []assert.Result
 	if !onLoopback(m.Link) {
 		fmt.Fprintf(w, "[Profile](%s)\n\n", m.Link)
 	}
+}
+
+func writeComparison(w io.Writer, c comparison) {
+	fmt.Fprintln(w, "| Compared with the base | Base | Now | Change |\n|---|---|---|---|")
+	for _, r := range c.Rows {
+		fmt.Fprintf(w, "| `%s` | %s | %s | %s |\n", r.Name, assert.Format(r.Name, r.Base), assert.Format(r.Name, r.Now), change(r.Name, r.Base, r.Now))
+	}
+	fmt.Fprintln(w)
+	if len(c.Functions) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "| Functions that changed most (self time) | Base | Now | Change |\n|---|---|---|---|")
+	for _, r := range c.Functions {
+		fmt.Fprintf(w, "| `%s` | %s | %s | %s |\n", cell(r.Name), assert.Format("wall", r.Base), assert.Format("wall", r.Now), change("wall", r.Base, r.Now))
+	}
+	fmt.Fprintln(w)
+}
+
+// change is a difference for counts (+2 queries) and a share for times and memory, which vary from run to run.
+func change(metric string, base, now float64) string {
+	if base == now {
+		return "="
+	}
+	if !isQuantity(metric) || base == 0 {
+		return fmt.Sprintf("%+g", now-base)
+	}
+	return fmt.Sprintf("%+.0f%%", (now/base-1)*100)
+}
+
+func isQuantity(metric string) bool {
+	return metric == "wall" || metric == "cpu" || metric == "memory" || strings.HasSuffix(metric, ".time")
 }
 
 // cell keeps text from the application (titles, URLs, SQL) from breaking the Markdown around it.

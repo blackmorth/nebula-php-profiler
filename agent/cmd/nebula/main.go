@@ -49,6 +49,7 @@ func (h *repeated) Set(v string) error { *h = append(*h, v); return nil }
 type common struct {
 	agent, key, budget string
 	markdown           string
+	save, baseline     string
 	runs               int
 	asJSON             bool
 	timeout            time.Duration
@@ -60,6 +61,8 @@ func (c *common) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.budget, "assert", "", "budget file to check, .nebula.yaml format")
 	fs.IntVar(&c.runs, "n", 1, "times to send the requests; budgets apply to the median")
 	fs.BoolVar(&c.asJSON, "json", false, "print the measured metrics and results as JSON")
+	fs.StringVar(&c.save, "save", "", "add the measures to this file, the baseline of later runs (a build of the main branch)")
+	fs.StringVar(&c.baseline, "baseline", "", "compare with the measures of this file in the Markdown report; a missing file is no baseline")
 	fs.StringVar(&c.markdown, "markdown", "", "also append the report as Markdown to this file: a pull request comment, $GITHUB_STEP_SUMMARY")
 	fs.DurationVar(&c.timeout, "timeout", 30*time.Second, "time to wait for a response and for its profile")
 }
@@ -78,6 +81,18 @@ func (c *common) rules() []assert.Rule {
 		fail(fmt.Errorf("%s: %w", c.budget, err))
 	}
 	return rules
+}
+
+// readBaseline is nil without --baseline, and empty when its file does not exist yet: the first build of a branch.
+func (c *common) readBaseline() *savedMeasures {
+	if c.baseline == "" {
+		return nil
+	}
+	saved, err := readSaved(c.baseline)
+	if err != nil {
+		fail(fmt.Errorf("%s: %w", c.baseline, err))
+	}
+	return &saved
 }
 
 func (c *common) client() *client {
@@ -143,10 +158,15 @@ func runCurl(fs *flag.FlagSet, opts *common) {
 	} else {
 		printReport(os.Stdout, m, results, len(measures))
 	}
+	title := m.Summary.Method + " " + m.Summary.URI
 	if opts.markdown != "" {
+		baseline := opts.readBaseline()
 		appendMarkdown(opts.markdown, func(w io.Writer) {
-			writeMarkdown(w, m.Summary.Method+" "+m.Summary.URI, m, results, len(measures))
+			writeMarkdown(w, title, m, results, len(measures), baseline)
 		})
+	}
+	if opts.save != "" {
+		save(opts.save, map[string]savedRequest{title: savedOf(m)})
 	}
 	exitOnFailure(results)
 }

@@ -97,13 +97,23 @@ func runScenario(fs *flag.FlagSet, opts *common) {
 		printScenario(os.Stdout, steps, max(1, opts.runs))
 	}
 	if opts.markdown != "" {
+		baseline := opts.readBaseline()
 		appendMarkdown(opts.markdown, func(w io.Writer) {
 			for _, s := range steps {
 				if len(s.measures) > 0 {
-					writeMarkdown(w, stepLabel(s.step), s.median, s.results, max(1, opts.runs))
+					writeMarkdown(w, stepLabel(s.step), s.median, s.results, max(1, opts.runs), baseline)
 				}
 			}
 		})
+	}
+	if opts.save != "" {
+		saved := map[string]savedRequest{}
+		for _, s := range steps {
+			if len(s.measures) > 0 {
+				saved[stepLabel(s.step)] = savedOf(s.median)
+			}
+		}
+		save(opts.save, saved)
 	}
 	exitOnFailure(failed)
 }

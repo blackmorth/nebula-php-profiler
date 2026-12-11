@@ -3,13 +3,18 @@
 # of nebula is an exceeded budget; any other failure (the application or the agent unreachable) stops the step.
 set -uo pipefail
 report=$RUNNER_TEMP/nebula-action/report.md
+measures=$RUNNER_TEMP/nebula-action/measures.json
+rm -f "$measures"
 {
 	echo "<!-- nebula-budgets -->"
 	echo "## Performance budgets"
 	echo
 } >"$report"
 
-args=(--markdown "$report" -n "$RUNS")
+args=(--markdown "$report" --save "$measures" -n "$RUNS")
+if [ -n "$BASELINE" ]; then
+	args+=(--baseline "$BASELINE")
+fi
 if [ -f "$BUDGETS" ]; then
 	args+=(--assert "$BUDGETS")
 else
@@ -40,4 +45,5 @@ cat "$report" >>"$GITHUB_STEP_SUMMARY"
 {
 	echo "passed=$passed"
 	echo "report=$report"
+	echo "measures=$measures"
 } >>"$GITHUB_OUTPUT"
