@@ -3,7 +3,7 @@
 
 #include "php.h"
 
-#define PHP_NEBULA_VERSION "1.6.0"
+#define PHP_NEBULA_VERSION "1.6.1"
 
 extern zend_module_entry nebula_module_entry;
 #define phpext_nebula_ptr &nebula_module_entry
