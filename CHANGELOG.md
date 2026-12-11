@@ -14,6 +14,10 @@
   - a cache that only the first requests fill (Twig templates, Doctrine metadata after a worker start) is reported
     as a warm-up, "in 16 of 54 requests", at low severity; with fewer than 4 requests, no "on every request";
   - counts read "3 PHP warnings and notices in 54 requests" or "1 PHP warning or notice", not "0.0 per request".
+- Call graph: a function above the threshold whose callers are all under it (`preg_match` called from many
+  small places) is linked to its nearest shown callers by a dashed arrow, instead of floating at the top.
+- Interface: the request summary is no longer cut short around 1100 px, and the request list no longer spills over
+  the content under 900 px.
 - The demo shop shows every kind of problem: an N+1 query, a slow helper, six calls to a profiled stock
   service, a report holding 100 MB, warnings, deprecations and exceptions. The README starts with what Nebula
   finds, with screenshots of that demo, and how to use it in development, CI and production.

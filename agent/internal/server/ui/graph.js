@@ -36,6 +36,32 @@ function buildGraph(root) {
   return { nodes, edges: [...edges.values()] };
 }
 
+// elidedEdges links each shown function that no shown edge reaches to its nearest shown callers, through the
+// calls under the threshold: a function called from many small places is above the threshold while each of its
+// edges is under it, and would float unconnected at the top.
+function elidedEdges(root, kept, edges) {
+  const reached = new Set(edges.map((e) => e.to));
+  const orphans = new Set([...kept].filter((name) => !reached.has(name)));
+  for (const c of root.children || []) orphans.delete(c.name); // the roots of the stacks
+  const elided = new Map();
+  if (orphans.size === 0) return [];
+  const onPath = new Map();
+  const walk = (t, ancestor) => {
+    if (orphans.has(t.name) && ancestor && ancestor !== t.name && !onPath.get(t.name)) {
+      const key = ancestor + '\u0000' + t.name;
+      const e = elided.get(key) || { from: ancestor, to: t.name, wall_ns: 0, elided: true };
+      e.wall_ns += t.wall_ns;
+      elided.set(key, e);
+    }
+    const below = kept.has(t.name) ? t.name : ancestor;
+    onPath.set(t.name, (onPath.get(t.name) || 0) + 1);
+    for (const c of t.children || []) walk(c, below);
+    onPath.set(t.name, onPath.get(t.name) - 1);
+  };
+  for (const c of root.children || []) walk(c, null);
+  return [...elided.values()];
+}
+
 // The most expensive way down, as the call tree's "Expand hot path".
 function hotPath(root) {
   const names = [];
@@ -129,7 +155,8 @@ export function drawGraph() {
   const { nodes: all, edges: allEdges } = buildGraph(root);
   const nodes = [...all.values()].filter((n) => n.wall_ns >= threshold);
   const kept = new Set(nodes.map((n) => n.name));
-  const edges = allEdges.filter((e) => kept.has(e.from) && kept.has(e.to) && e.wall_ns >= threshold);
+  const shown = allEdges.filter((e) => kept.has(e.from) && kept.has(e.to) && e.wall_ns >= threshold);
+  const edges = shown.concat(elidedEdges(root, kept, shown));
   const hot = hotPath(root);
   const hotNodes = new Set(hot);
   const hotEdges = new Set(hot.slice(1).map((name, i) => hot[i] + '\u0000' + name));
@@ -161,9 +188,10 @@ export function drawGraph() {
       d = `M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2 - 2}`;
     }
     const path = svgEl('path', {
-      d, class: 'edge' + (isHot ? ' hot' : ''), 'stroke-width': isHot ? Math.max(width, 2.5) : width,
+      d, class: 'edge' + (isHot ? ' hot' : '') + (e.elided ? ' elided' : ''), 'stroke-width': isHot ? Math.max(width, 2.5) : width,
       'marker-end': isHot ? 'url(#arrow-hot)' : 'url(#arrow)', 'data-from': e.from, 'data-to': e.to,
-    }, svgEl('title', {}, `${e.from} → ${e.to}\n${fmtSize(e.wall_ns)} (${fmtPct(e.wall_ns, total)})`));
+    }, svgEl('title', {}, `${e.from} → ${e.elided ? '… → ' : ''}${e.to}\n${fmtSize(e.wall_ns)} (${fmtPct(e.wall_ns, total)})` +
+      (e.elided ? '\nthrough calls under the threshold' : '')));
     edgeLayer.append(path);
   }
 

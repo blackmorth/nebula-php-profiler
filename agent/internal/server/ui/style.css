@@ -197,6 +197,7 @@ td.trend { padding-top: 2px; padding-bottom: 2px; }
 #graph:active { cursor: grabbing; }
 #graph .edge { fill: none; stroke: #4a5363; stroke-opacity: 0.75; }
 #graph .edge.hot { stroke: var(--accent); stroke-opacity: 1; }
+#graph .edge.elided { stroke-dasharray: 4 3; }
 #graph .node { cursor: pointer; }
 #graph .node .box { fill: var(--panel-2); stroke: var(--line); }
 #graph .node.hot .box { stroke: var(--accent); stroke-width: 2; fill: #2a2213; }
