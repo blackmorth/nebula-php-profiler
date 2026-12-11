@@ -58,6 +58,7 @@ func TestARequestThatKeepsWhatItLoads(t *testing.T) {
 	s.Apply(&protocol.RequestBegin{RequestID: 1, SAPI: "cli", URI: "bin/console app:import", IntervalNs: 1_000_000})
 	s.Apply(&protocol.Sample{RequestID: 1, Weight: 1, Memory: 10 << 20, Frames: []string{"{main}"}})
 	s.Apply(&protocol.Sample{RequestID: 1, Weight: 1, Memory: 90 << 20, Frames: []string{"{main}", "App\\Import::row"}})
+	s.Apply(&protocol.Sample{RequestID: 1, Weight: 1, Memory: 1 << 20, Frames: []string{"{main}"}}) // freed at the end
 	s.Apply(&protocol.RequestEnd{RequestID: 1, WallNs: 5e9})
 	s.Apply(&protocol.RequestBegin{RequestID: 2, SAPI: "fpm-fcgi", Method: "GET", URI: "/", IntervalNs: 1_000_000})
 	s.Apply(&protocol.Sample{RequestID: 2, Weight: 1, Memory: 2 << 20, Frames: []string{"{main}"}})

@@ -20,7 +20,7 @@ const (
 	// leakMinFit: how well a straight line explains the starting memory of the requests (Pearson's r): a leak
 	// grows with every request, a cache warms up and stops.
 	leakMinFit = 0.8
-	// requestMinGrowth: a request that gains this much between its first and last sample keeps what it loads.
+	// requestMinGrowth: a request whose memory climbs this much above where it started holds what it loads.
 	requestMinGrowth = 32 << 20
 )
 
@@ -78,24 +78,24 @@ func (f *findings) workerMemoryLeak() {
 			"requests (max_requests, --limit)."})
 }
 
-// requestMemoryGrowth: a request (an import, a batch, a page that loads a whole table) whose memory keeps what
-// it loads.
+// requestMemoryGrowth: a request (an import, a batch, a page that loads a whole table) whose memory climbs as it
+// holds what it loads; measured at its highest sample, since the end of a request often frees it.
 func (f *findings) requestMemoryGrowth() {
 	var worst *Request
 	for _, r := range f.requests {
-		if r.lastMemory < r.firstMemory+requestMinGrowth {
+		if r.highMemory < r.firstMemory+requestMinGrowth {
 			continue
 		}
-		if worst == nil || r.lastMemory-r.firstMemory > worst.lastMemory-worst.firstMemory {
+		if worst == nil || r.highMemory-r.firstMemory > worst.highMemory-worst.firstMemory {
 			worst = r
 		}
 	}
 	if worst == nil {
 		return
 	}
-	growth := worst.lastMemory - worst.firstMemory
+	growth := worst.highMemory - worst.firstMemory
 	detail := fmt.Sprintf("%s goes from %s to %s of memory in %s.", worst.Endpoint, fmtBytes(worst.firstMemory),
-		fmtBytes(worst.lastMemory), fmtMs(worst.WallNs))
+		fmtBytes(worst.highMemory), fmtMs(worst.WallNs))
 	if leads := allocators([]*Request{worst}, 3); len(leads) > 0 {
 		detail += " It grows most in " + strings.Join(leads, ", ") + "."
 	}

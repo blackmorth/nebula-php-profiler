@@ -56,6 +56,16 @@ func TestSmallOrNoisyChangesAreNotCalledOut(t *testing.T) {
 			t.Errorf("%v → %v ms: %q", tc.base, tc.now, v)
 		}
 	}
+	if got := change("memory", 1000, 1001); got != "=" {
+		t.Errorf("a change that rounds to 0%%: %s", got)
+	}
+	if got := change("wall", 0, 2e6); got != "new" {
+		t.Errorf("a function absent from the base: %s", got)
+	}
+	one := compare(savedOf(measured(20, 0, map[string]uint64{"f": 1e6})), measured(20, 0, map[string]uint64{"f": 2e6, "g": 1e6}))
+	if len(one.Functions) != 0 {
+		t.Errorf("a function one sample apart: %+v", one.Functions)
+	}
 	if v := compare(savedOf(measured(100, 0, nil)), measured(70, 0, nil)).verdict(); v != "30% faster than the base" {
 		t.Errorf("faster: %q", v)
 	}

@@ -55,6 +55,7 @@ type savedRequest struct {
 	TimelineMemory []uint64 `json:"timeline_memory,omitempty"`
 	StartMemory    uint64   `json:"start_memory,omitempty"`
 	EndMemory      uint64   `json:"end_memory,omitempty"`
+	HighMemory     uint64   `json:"high_memory,omitempty"`
 }
 
 func toSaved(r *Request) *savedRequest {
@@ -76,7 +77,7 @@ func toSaved(r *Request) *savedRequest {
 		out.Timeline = append(out.Timeline, [3]uint64{p.OffsetNs, uint64(p.Weight), index[p.Stack]})
 		out.TimelineMemory = append(out.TimelineMemory, p.Memory)
 	}
-	out.StartMemory, out.EndMemory = r.firstMemory, r.lastMemory
+	out.StartMemory, out.EndMemory, out.HighMemory = r.firstMemory, r.lastMemory, r.highMemory
 	out.TimelineTruncated = r.TimelineTruncated
 	for k, c := range r.calls {
 		copied := *c
@@ -102,7 +103,7 @@ func fromSaved(s *savedRequest) *Request {
 		// A request saved before its end will never end: its process was gone.
 		Superseded: !s.Done,
 		stackIndex: make(map[uint64]*Stack, len(s.Stacks)), calls: s.Calls, frames: s.Frames, events: s.Events, errorSites: s.ErrorSites,
-		saved: true, begun: true, inHistory: true, firstMemory: s.StartMemory, lastMemory: s.EndMemory,
+		saved: true, begun: true, inHistory: true, firstMemory: s.StartMemory, lastMemory: s.EndMemory, highMemory: s.HighMemory,
 	}
 	for _, st := range s.Stacks {
 		r.addStack(st, framesHash(st.Frames))

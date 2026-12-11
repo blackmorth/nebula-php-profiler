@@ -27,6 +27,10 @@ const savedFunctions = 100
 const (
 	noticeableChange = 0.20
 	noticeableTimeNs = 1e6
+	// A function's self time moves by whole samples, 1 ms each by default, and comes from the one median request:
+	// a change shows from noticeableFunctionNs and from noticeableFunctionShare of the request's time.
+	noticeableFunctionNs    = 2e6
+	noticeableFunctionShare = 0.05
 )
 
 type savedMeasures struct {
@@ -120,6 +124,7 @@ func compare(base savedRequest, m measure) comparison {
 		c.WallRatio = m.Metrics["wall"]/base.Metrics["wall"] - 1
 	}
 
+	minFunctionChange := max(noticeableFunctionNs, noticeableFunctionShare*m.Metrics["wall"])
 	now := savedOf(m).Functions
 	var functions []comparisonRow
 	names := map[string]bool{}
@@ -131,7 +136,7 @@ func compare(base savedRequest, m measure) comparison {
 	}
 	for name := range names {
 		row := comparisonRow{name, float64(base.Functions[name]), float64(now[name])}
-		if changed("wall", row.Base, row.Now) {
+		if changed("wall", row.Base, row.Now) && math.Abs(row.Now-row.Base) >= minFunctionChange {
 			functions = append(functions, row)
 		}
 	}

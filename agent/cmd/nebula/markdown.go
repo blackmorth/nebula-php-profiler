@@ -6,6 +6,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -115,10 +116,17 @@ func change(metric string, base, now float64) string {
 	if base == now {
 		return "="
 	}
-	if !isQuantity(metric) || base == 0 {
+	if !isQuantity(metric) {
 		return fmt.Sprintf("%+g", now-base)
 	}
-	return fmt.Sprintf("%+.0f%%", (now/base-1)*100)
+	if base == 0 {
+		return "new"
+	}
+	pct := math.Round((now/base - 1) * 100)
+	if pct == 0 {
+		return "="
+	}
+	return fmt.Sprintf("%+.0f%%", pct)
 }
 
 func isQuantity(metric string) bool {

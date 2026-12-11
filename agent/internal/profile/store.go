@@ -61,6 +61,8 @@ type Request struct {
 	// firstMemory and lastMemory are the memory usage at the first and the latest sample; 0 before the first one.
 	// The first is what the request started with: in a worker, what the requests before it left.
 	firstMemory, lastMemory uint64
+	// highMemory is the highest memory usage of the samples: a request often frees what it built before its end.
+	highMemory uint64
 
 	timeline []TimelinePoint
 	// TimelineTruncated: samples past maxTimelinePoints are not in the timeline.
@@ -244,6 +246,7 @@ func (s *Store) applySample(m *protocol.Sample) {
 			r.firstMemory = m.Memory
 		}
 		r.lastMemory = m.Memory
+		r.highMemory = max(r.highMemory, m.Memory)
 	}
 	if len(r.timeline) < maxTimelinePoints {
 		r.timeline = append(r.timeline, TimelinePoint{OffsetNs: m.OffsetNs, Weight: m.Weight, Stack: st, Memory: m.Memory})

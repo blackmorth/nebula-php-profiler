@@ -3,32 +3,101 @@
 [![CI](https://github.com/blackmorth/nebula-php-profiler/actions/workflows/ci.yml/badge.svg)](https://github.com/blackmorth/nebula-php-profiler/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A sampling profiler for PHP that you can leave installed in production. Requests that are not profiled run
-at full speed; the ones you mark with a header, an environment variable or a sample rate stream their call
-stacks to a small local agent, which shows flame graphs, call trees and per-function tables in the browser.
-No account, no cloud, no change to your code.
+Nebula tells you why a PHP page is slow, and what to change. A PHP extension samples the call stack of the
+requests you choose, records their queries, HTTP calls, errors and memory, and a small agent on the same server
+turns them into flame graphs, a list of problems with their fix, and trends over weeks. It runs in development,
+in CI on every pull request, and in production, where the requests that are not profiled run at full speed.
+No account, no cloud, no change to your code. PHP 8.2 to 8.5, PHP-FPM, CLI, workers and FrankenPHP, Linux
+amd64 and arm64.
 
-![Flame graph of a demo request](docs/images/flame.png)
+## What it finds
 
-- **Zero overhead when idle.** The extension hooks nothing on the call path; it only acts on profiled requests.
-- **Sees everything that takes time**: loops without calls, blocking internal calls (`usleep`, database
-  queries, HTTP calls), deep framework stacks (the 128 frames closest to the work are kept).
-- **Per request, per endpoint, or merged**: pick one request, all requests of `GET /products`, or everything.
-- **Every SQL query, HTTP call and file read**, with its text, duration, status and the code that made it.
-  The same query with other values is one row, and a query run in a loop is flagged: the N+1 pattern
-  ("`SELECT … FROM author WHERE id = ?` × 48, from `PostController::list`") shows up at first sight.
-- **A call graph** that merges every path to a function, with the hot path in orange.
-- **Profiles kept on disk** across restarts, and **links** to a request and a view, to share or bookmark.
-- **Exact call counts**: always for the database, HTTP and file functions, for every function on demand
-  (`nebula.call_stats=1`).
-- **Compare** a request with a baseline, function by function.
-- **Trends over weeks**: every profiled request counts in an hourly history per endpoint, so that a sampled
-  production shows which pages got slower this week, from when, and in which functions.
-- **Alerts** to ntfy, Slack or any webhook when an endpoint gets slower, a new fatal error appears or a budget is
-  exceeded, see [Alerts](#alerts).
-- **Export** folded stacks for `flamegraph.pl`, [speedscope](https://www.speedscope.app) and others.
-- PHP 8.2 to 8.5: PHP-FPM, CLI and workers, the built-in server, and thread-safe PHP: **FrankenPHP**, in classic
-  and worker mode. Linux amd64 and arm64.
+**The problems first, with what they cost and how to fix them.** Above every view, the recommendations for
+the selected request or endpoint: N+1 queries and HTTP calls in a loop, PHP warnings and deprecations hidden by
+the framework, exceptions thrown in a loop, OPcache or the Composer autoloader misconfigured, Doctrine,
+Eloquent, Twig, Blade or the Symfony container rebuilding caches on every request, a debug toolbar left on in
+production, memory leaking between the jobs of a worker. The full list is in
+[Reading the profile](#reading-the-profile).
+
+![Problems found in GET /checkout: an N+1 query, the same HTTP call 6 times, warnings, exceptions in a loop and deprecations](docs/images/problems.png)
+
+**Where the time goes**, as a flame graph per request, per endpoint (here 40 requests merged) or for
+everything; also as a call graph, a call tree, a timeline and a table of functions. Your code is green, PHP
+and libraries grey: the slow helper and the repository called in a loop stand out.
+
+![Flame graph of GET /products](docs/images/flame.png)
+
+**Every SQL query, HTTP call, cache command and file read**, with its duration and the line of your code that
+made it. The same statement with other values is one row, and one run in a loop is flagged: here
+`SELECT name FROM brand WHERE id = ?`, 60 times per page from `ProductRepository::brand`.
+
+![I/O view: queries grouped by statement, the N+1 flagged, and the request's waterfall](docs/images/io.png)
+
+**Calls between your services.** When a profiled request calls another service that has the extension, the
+callee is profiled too and linked to its caller: one click from the checkout to the six stock requests it
+waited for, each with its own profile.
+
+![Sub-requests of GET /checkout: six calls to the stock service, each profiled](docs/images/sub-requests.png)
+
+**The errors your framework swallows**: warnings, notices, deprecations, fatal errors and exceptions, one row
+per place with how many times it fired and its call stack, recorded before Symfony's or Laravel's error handler
+and whatever `error_reporting` hides.
+
+![Errors view: a warning, a deprecation and an exception, each counted, with the line and call stack](docs/images/errors.png)
+
+**Memory over time**: the timeline of a request shows its call stack, its queries and calls, and the memory in
+use at each moment, so a report that loads every row before writing it shows as a ramp.
+
+![Timeline of GET /report: memory climbing to 102 MB while the report is built](docs/images/timeline-memory.png)
+
+**Trends over weeks.** Every profiled request counts in an hourly history per endpoint. With 1 request in 100
+profiled in production, it shows which pages got slower this week, since when, and in which functions.
+
+![Trends: endpoints over 7 days against the 7 before, the course of one and the functions that grew](docs/images/trends.png)
+
+## How you use it
+
+**While you develop**, profile one request and open it: a header from curl, the
+[browser extension](#browser-extension) for a tab or a page, or an environment variable for a command.
+
+```sh
+curl -H 'X-Nebula-Profile: 1' http://localhost/products     # answers X-Nebula-Request: <id>
+NEBULA_PROFILE=1 php bin/console app:import
+```
+
+**In CI, on every pull request**, the [GitHub Action](#github-action) (or `nebula curl --assert` anywhere
+else) profiles the pages you list, fails the build when one exceeds its [budgets](#performance-budgets-in-ci),
+and comments the pull request with a comparison against its base branch and the functions that changed:
+
+```yaml
+# .nebula.yaml
+"GET /checkout":
+  wall: < 150ms
+  http.count: <= 3
+"*":
+  errors: 0
+```
+
+<img src="docs/images/pr-comment.png" alt="Pull request comment: GET /checkout fails its budget, 91% slower than the base, curl_exec +96%, and the problems found" width="700">
+
+**In production**, profile a sample of the requests (`nebula.sample_rate=0.01`) or on demand with a secret
+key (`nebula.trigger_key`). The agent keeps the latest profiles, the [trends](#reading-the-profile) for weeks,
+and [alerts](#alerts) you on ntfy, Slack or any webhook when an endpoint gets slower, a new fatal error
+appears or a budget is exceeded. The interface listens on `127.0.0.1` only: reach it through an SSH tunnel,
+or behind a password.
+
+## Try it in one minute
+
+```sh
+git clone https://github.com/blackmorth/nebula-php-profiler && cd nebula-php-profiler
+make demo   # or: docker compose -f examples/demo/docker-compose.yml up -d --build
+for page in products checkout report; do curl -sH 'X-Nebula-Profile: 1' http://localhost:8080/$page >/dev/null; done
+```
+
+Then open <http://localhost:8082>. The demo shop is the one in the pictures above: an N+1 query and a slow
+helper on `/products`, six calls to a stock service on `/checkout`, a report that holds 100 MB on `/report`,
+and warnings, deprecations and exceptions along the way ([its code](examples/demo/app/index.php)).
+`DEMO_PORT` and `NEBULA_PORT` change the ports; `make demo-down` removes it.
 
 ## How it works
 
@@ -45,22 +114,12 @@ flowchart LR
 
 While a request is profiled, a timer thread raises the engine's interrupt flag every millisecond. PHP checks
 that flag at function entries and loop back-edges and lets the extension record the call stack, weighted by
-the time elapsed. Each sample is a single non-blocking `sendto()` on a Unix socket: when the agent is stopped
-or slow, samples are dropped and PHP never waits. The agent keeps the last 500 requests in memory and serves
-the web interface and a JSON API. [docs/protocol.md](docs/protocol.md) describes the wire format.
-
-## Try it in one minute
-
-```sh
-git clone https://github.com/blackmorth/nebula-php-profiler && cd nebula-php-profiler
-make demo   # or: docker compose -f examples/demo/docker-compose.yml up -d --build
-curl -H 'X-Nebula-Profile: 1' http://localhost:8080/products
-curl -H 'X-Nebula-Profile: 1' http://localhost:8080/checkout
-```
-
-Then open <http://localhost:8082>. The demo shop hides an N+1 query loop, a slow helper and a remote call;
-the Functions view shows `ProductRepository::find` called 120 times per page. `DEMO_PORT` and `NEBULA_PORT`
-change the ports.
+the time elapsed: loops without calls and blocking calls (`usleep`, queries, HTTP) are seen, and the 128
+frames closest to the work are kept in deep framework stacks. Each sample is a single non-blocking `sendto()`
+on a Unix socket: when the agent is stopped or slow, samples are dropped and PHP never waits. Requests that
+are not profiled are not hooked at all. The agent keeps the last 500 requests, on disk across restarts, and
+serves the web interface and a JSON API; profiles export to speedscope, pprof and folded stacks.
+[docs/protocol.md](docs/protocol.md) describes the wire format.
 
 ## Install
 
@@ -218,8 +277,6 @@ The called service needs the probe, the same `nebula.trigger_key`, and an agent:
 linked; with another, `nebula curl` and the caller still name the called requests. `nebula curl` lists them
 under *called*.
 
-![A request's HTTP calls, each linked to the profile it started in the called service](docs/images/sub-requests.png)
-
 ### Command-line scripts and workers
 
 A CLI script is profiled from start to finish, like a request; it shows up under its path. A worker that runs
@@ -306,7 +363,7 @@ permissions:
   pull-requests: write          # for the comment
 steps:
   # … start the application with the probe, and nebula-agent
-  - uses: blackmorth/nebula-php-profiler/integrations/github-action@v1.8.0
+  - uses: blackmorth/nebula-php-profiler/integrations/github-action@v1.9.0
     with:
       urls: |
         http://127.0.0.1:8080/
@@ -414,8 +471,6 @@ nebula run --assert .nebula.yaml --var base=http://127.0.0.1:8000 -n 3 login.htt
 
 ## Reading the profile
 
-![Functions view](docs/images/functions.png)
-
 - **Problems found**: above the views, the recommendations for the selection, the most serious first:
   a fatal error, PHP warnings and deprecations, an exception thrown in a loop, OPcache off or checking files on every request, Xdebug loaded, Symfony in debug mode, AssetMapper checking its
   assets on every page, the Composer autoloader searching for files, query, cache and HTTP loops (N+1), HTTP
@@ -446,8 +501,6 @@ nebula run --assert .nebula.yaml --var base=http://127.0.0.1:8000 -n 3 login.htt
   (Symfony's, Laravel's swallow them) and whatever `error_reporting` hides; exceptions when thrown, caught or
   not. The request list marks the requests with errors, and a fatal one.
 
-  ![Errors view: a fatal error, a warning, exceptions caught in a loop and a deprecation raised 300 times](docs/images/errors.png)
-
 - **Timeline**: one request over time, as a flame chart: the call stack at each moment, above lanes with its
   queries, calls and sleeps on the same axis (failures in red), and the memory in use at each sample. Wheel to
   zoom, drag to move, double-click a frame to fit it.
@@ -464,8 +517,6 @@ nebula run --assert .nebula.yaml --var base=http://127.0.0.1:8000 -n 3 login.htt
   its course (median, p95 and requests per hour) and the functions whose self time per request changed most.
   Paths that differ by an id (`/product/12`, a UUID) count as one; with `nebula.sample_rate=0.01` in
   production, this is continuous profiling of every page.
-
-  <img src="docs/images/trends.png" alt="The Trends view: endpoints over 7 days against the 7 before, the course of one and the functions that grew" width="900">
 - **Compare**: a differential flame graph, the current selection coloured by how each call path changed since a
   baseline request (red slower, blue faster), then the difference per function.
 - **Export**: the selection as a speedscope file, a pprof profile or folded stacks, to open in other tools.

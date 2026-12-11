@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- A request that frees its memory before the end is still flagged when it grew by 32 MB or more at some point
+  (the highest memory sampled, `high_memory`, not the memory at the end).
+- Pull request reports: a function or a metric missing from the base reads "new", a change that rounds to 0%
+  reads "=", and only functions that changed by 2 ms or 5% of the request are listed, so that one sample more
+  or less is not reported.
+- The demo shop shows every kind of problem: an N+1 query, a slow helper, six calls to a profiled stock
+  service, a report holding 100 MB, warnings, deprecations and exceptions. The README starts with what Nebula
+  finds, with screenshots of that demo, and how to use it in development, CI and production.
+
 ## 1.9.0
 
 - Recommendations that know frameworks: Doctrine (mapping read or proxies generated on every request,
