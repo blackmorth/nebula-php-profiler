@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.0
 
 - Recommendations that know frameworks: Doctrine (mapping read or proxies generated on every request,
   hydration, lazy loading of relations, costly flush), Eloquent hydration, Laravel config and route caches,
