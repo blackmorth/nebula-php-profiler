@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -119,9 +120,11 @@ type measure struct {
 	IO              profile.IOReport
 	Functions       []profile.Function
 	Recommendations []profile.Recommendation
-	Metrics         map[string]float64
-	HTTPStatus      int
-	Link            string
+	// Called are the profiles of the services the request called with nebula_propagation_headers().
+	Called     []profile.Summary
+	Metrics    map[string]float64
+	HTTPStatus int
+	Link       string
 }
 
 // collect waits until the agent holds the finished profile, then reads it.
@@ -151,6 +154,16 @@ func (c *client) collect(id string, timeout time.Duration) (measure, error) {
 	if err := c.get("/api/recommendations"+q, &m.Recommendations); err != nil {
 		return m, err
 	}
+	var recent []profile.Summary
+	if err := c.get("/api/requests?limit=500", &recent); err != nil {
+		return m, err
+	}
+	for _, r := range recent {
+		if r.Parent == id {
+			m.Called = append(m.Called, r)
+		}
+	}
+	slices.SortFunc(m.Called, func(a, b profile.Summary) int { return a.Start.Compare(b.Start) })
 	m.Link = c.agent + "/#flame&request=" + id
 	m.Metrics = metricsOf(m)
 	return m, nil

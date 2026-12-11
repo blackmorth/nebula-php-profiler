@@ -30,4 +30,10 @@ const char *nebula_cookie_value(const char *cookies, const char *name, size_t *l
  */
 size_t nebula_percent_decode(char *value, size_t len);
 
+/*
+ * Whether an X-Nebula-Parent header holds a profile id: 1 to 20 digits, as nebula_request_id() writes them. The
+ * id names the profile of the request that made this one (nebula_propagation_headers()); anything else is dropped.
+ */
+bool nebula_parent_id_valid(const char *value);
+
 #endif

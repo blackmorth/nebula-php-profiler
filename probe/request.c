@@ -146,6 +146,16 @@ bool nebula_request_wants_profile(void)
     return NEBULA_G(sample_rate) > 0 && next_random() < NEBULA_G(sample_rate);
 }
 
+char *nebula_request_parent(void)
+{
+    char *value = request_header("X-Nebula-Parent", "HTTP_X_NEBULA_PARENT");
+    if (value && !nebula_parent_id_valid(value)) {
+        efree(value);
+        return NULL;
+    }
+    return value;
+}
+
 char *nebula_request_label(void)
 {
     /* Behind a front controller, PHP-FPM's request_uri is the script name; REQUEST_URI is the real one. */

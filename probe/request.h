@@ -10,6 +10,8 @@
  * the nebula.sample_rate draw), its URI, its environment. Strings returned are emalloc'ed: efree them.
  */
 bool nebula_request_wants_profile(void);
+/* The id in the X-Nebula-Parent header: the profile of the PHP request that called this one; else NULL. */
+char *nebula_request_parent(void);
 /* The URI the client asked for, or the script path in the CLI. */
 char *nebula_request_label(void);
 /* An environment variable of the request (FPM passes them as FastCGI parameters), else of the process, or NULL. */

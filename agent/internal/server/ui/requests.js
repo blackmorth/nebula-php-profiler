@@ -50,6 +50,7 @@ function renderRequests() {
   list.replaceChildren(...rows.map((r) => {
     const time = new Date(r.start).toLocaleTimeString();
     const err = r.status >= 500 ? el('span', { class: 'badge err' }, r.status) : null;
+    const sub = r.parent ? el('span', { class: 'badge sub', title: 'Called by another profiled request' }, 'sub-request') : null;
     const errors = r.fatal ? el('span', { class: 'badge err', title: 'A fatal error stopped it' }, 'fatal')
       : r.errors ? el('span', { class: 'badge warn', title: 'PHP warnings, notices and deprecations: see Errors' }, `${r.errors} error${r.errors > 1 ? 's' : ''}`) : null;
     const li = el('li', { title: r.uri, onclick: () => selectScope({ kind: 'request', id: r.id }) },
@@ -59,7 +60,7 @@ function renderRequests() {
         r.done
           ? `${time} · ${r.status || r.sapi} · CPU ${fmtNs(r.cpu_ns)} · ${fmtBytes(r.peak_memory)} · ${r.samples} samples`
           : `${time} · ${r.sapi} · thread ${r.pid} · ${r.samples} samples`,
-        r.dropped ? ` · ${r.dropped} lost` : '', ' ', err, ' ', errors),
+        r.dropped ? ` · ${r.dropped} lost` : '', ' ', err, ' ', errors, ' ', sub),
     );
     if (state.scope.kind === 'request' && state.scope.id === r.id) li.classList.add('selected');
     return li;
@@ -68,6 +69,9 @@ function renderRequests() {
 
 function renderScope() {
   const scope = $('#scope');
+  const links = state.scope.kind === 'request' ? family(state.requests.find((x) => x.id === state.scope.id)) : [];
+  $('#scope-family').hidden = links.length === 0;
+  $('#scope-family').replaceChildren(...links);
   if (state.scope.kind === 'request') {
     const r = state.requests.find((x) => x.id === state.scope.id);
     scope.replaceChildren('Request ', el('strong', {}, r ? `${r.method} ${r.uri}` : state.scope.id),
@@ -79,6 +83,31 @@ function renderScope() {
     scope.replaceChildren(el('strong', {}, state.endpoint || 'All endpoints'), ` · ${n} request${n === 1 ? '' : 's'} merged`,
       ...counters(selected, n > 1 ? ' per request' : ''));
   }
+}
+
+// The requests a request called with nebula_propagation_headers(), oldest first.
+export function subRequests(id) {
+  return state.requests.filter((r) => r.parent === id).sort((a, b) => a.start.localeCompare(b.start));
+}
+
+function requestLink(r, text) {
+  return el('a', { class: 'request-link', title: `${r.method} ${r.uri}`, onclick: () => selectScope({ kind: 'request', id: r.id }) }, text);
+}
+
+// family links a request to the one that called it and to the ones it called.
+function family(r) {
+  if (!r) return [];
+  const out = [];
+  if (r.parent) {
+    const parent = state.requests.find((x) => x.id === r.parent);
+    out.push('Called by ', parent ? requestLink(parent, `${parent.method} ${parent.uri}`) : `request ${r.parent} (not kept here)`);
+  }
+  const children = subRequests(r.id);
+  if (children.length) {
+    out.push(r.parent ? ' · ' : '', `Calls ${children.length} profiled service request${children.length > 1 ? 's' : ''}: `);
+    children.forEach((c, i) => out.push(i ? ', ' : '', requestLink(c, `${c.method} ${c.uri} ${fmtNs(c.wall_ns)}`)));
+  }
+  return out;
 }
 
 // counters shows the application's own counters, nebula_count(), averaged over the requests.

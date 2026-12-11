@@ -185,6 +185,37 @@ Install: the release's `nebula-browser-extension-<version>.zip` (or `make browse
 extension is signed by Mozilla, `about:debugging` → **This Firefox** → **Load Temporary Add-on** on the zip
 (gone at restart), or Firefox Developer Edition with `xpinstall.signatures.required` off.
 
+### Calls between your services
+
+When a profiled request calls another PHP service of yours, that service can profile its part too, its profile
+linked to the caller's: the caller lists the requests it made, each HTTP call in the I/O timeline links to the
+profile it started, and the called request links back.
+
+`nebula_propagation_headers()` returns the headers to add to the call: `X-Nebula-Profile` with the trigger key,
+and `X-Nebula-Parent` with the caller's profile id; nothing when the request is not profiled. Since they carry
+the key, send them to **your own services only**. [`integrations/http-client`](integrations/http-client/) adds
+them for the hosts you name:
+
+```php
+// Guzzle
+$stack->push(Nebula\HttpClient\GuzzleMiddleware::propagate(['api.internal', '*.svc.cluster.local']));
+// Laravel's Http client
+Http::globalRequestMiddleware(Nebula\HttpClient\GuzzleMiddleware::addHeaders(['api.internal']));
+```
+
+```yaml
+# Symfony HttpClient, config/services.yaml
+Nebula\HttpClient\PropagatingHttpClient:
+    decorates: http_client
+    arguments: ['@.inner', ['api.internal', '*.svc.cluster.local']]
+```
+
+The called service needs the probe, the same `nebula.trigger_key`, and an agent: the same one shows both sides
+linked; with another, `nebula curl` and the caller still name the called requests. `nebula curl` lists them
+under *called*.
+
+![A request's HTTP calls, each linked to the profile it started in the called service](docs/images/sub-requests.png)
+
 ### Command-line scripts and workers
 
 A CLI script is profiled from start to finish, like a request; it shows up under its path. A worker that runs
@@ -415,7 +446,8 @@ integers JavaScript represents exactly.
   needs a header that only the interface sends.
 - SQL is recorded as PHP sends it: with prepared statements (Doctrine, PDO placeholders) values stay out of
   the profile, but a query built by concatenation carries its values. `nebula.io_events=0` turns events off.
-- Set `nebula.trigger_key` in production.
+- Set `nebula.trigger_key` in production. `nebula_propagation_headers()` carries it: add those headers to calls
+  to your own services only (`integrations/http-client` takes a list of hosts), never to a third party.
 - Any local user who can write to the socket can send samples to the agent; restrict it with
   `-socket-mode 0660` and a shared group if that matters on your server.
 

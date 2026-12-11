@@ -7,6 +7,20 @@ bool nebula_flag_set(const char *value)
     return value && value[0] && strcmp(value, "0") != 0;
 }
 
+bool nebula_parent_id_valid(const char *value)
+{
+    if (!value) {
+        return false;
+    }
+    size_t len = 0;
+    for (; value[len]; len++) {
+        if (value[len] < '0' || value[len] > '9' || len == 20) {
+            return false;
+        }
+    }
+    return len > 0;
+}
+
 /*
  * Compares in a time that depends on the lengths only: the trigger key keeps strangers from profiling a
  * production site, and the time a comparison takes must not tell them how much of it they guessed.

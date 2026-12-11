@@ -138,7 +138,7 @@ static bool sampling_safe(void)
         || nebula_jit_mode_of(ini_value("opcache.jit"), ini_value("opcache.jit_buffer_size")) != NEBULA_JIT_UNSAFE;
 }
 
-static void send_facts(bool sampling)
+static void send_facts(bool sampling, const char *parent)
 {
     nebula_writer w;
     nebula_writer_init(&w, dgram, sizeof(dgram), NEBULA_MSG_FACTS);
@@ -146,6 +146,9 @@ static void send_facts(bool sampling)
     put_fact(&w, "php.version", PHP_VERSION);
     if (!sampling) {
         put_fact(&w, "samples", "off: opcache.jit");
+    }
+    if (parent) {
+        put_fact(&w, "parent", parent);
     }
     if (!zend_get_extension("Zend OPcache")) {
         put_fact(&w, "opcache", "missing");
@@ -327,7 +330,12 @@ static void unit_begin(const char *unit_label)
 
     bool sampling = sampling_safe();
     send_request_begin(unit_label);
-    send_facts(sampling);
+    /* Only a web request is called by another: a job of nebula_start() runs in the process it was given. */
+    char *parent = unit_label ? NULL : nebula_request_parent();
+    send_facts(sampling, parent);
+    if (parent) {
+        efree(parent);
+    }
     if (!unit_label) {
         expose_request_id();
     }
@@ -412,6 +420,27 @@ PHP_FUNCTION(nebula_request_id)
 }
 
 /*
+ * nebula_propagation_headers(): array, the headers that make the services this request calls profile their part
+ * too, linked to this profile. Empty when nothing is profiled. The application adds them to its calls to its own
+ * services only: they carry nebula.trigger_key.
+ */
+PHP_FUNCTION(nebula_propagation_headers)
+{
+    ZEND_PARSE_PARAMETERS_NONE();
+    /* The variable cppcheck sees is inside Zend's array_init() macro. */
+    // cppcheck-suppress constVariablePointer
+    array_init(return_value);
+    if (!nebula_request.active) {
+        return;
+    }
+    const char *key = NEBULA_G(trigger_key);
+    add_assoc_string(return_value, "X-Nebula-Profile", key && key[0] ? key : "1");
+    char id[24];
+    int len = snprintf(id, sizeof(id), "%" PRIu64, nebula_request.id);
+    add_assoc_stringl(return_value, "X-Nebula-Parent", id, (size_t)len);
+}
+
+/*
  * nebula_count(string $name, int $by = 1): bool, adds to a counter of the application (emails sent, products
  * loaded) in the profile in progress; false when nothing is profiled, or past NEBULA_MAX_METRICS names. Cheap
  * enough to leave in production code: without a profile it returns at once.
@@ -458,6 +487,9 @@ ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_nebula_stop, 0, 0, IS_VOID, 0)
 ZEND_END_ARG_INFO()
 
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_nebula_propagation_headers, 0, 0, IS_ARRAY, 0)
+ZEND_END_ARG_INFO()
+
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_nebula_count, 0, 1, _IS_BOOL, 0)
     ZEND_ARG_TYPE_INFO(0, name, IS_STRING, 0)
     ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, by, IS_LONG, 0, "1")
@@ -468,6 +500,7 @@ static const zend_function_entry nebula_functions[] = {
     PHP_FE(nebula_stop, arginfo_nebula_stop)
     PHP_FE(nebula_request_id, arginfo_nebula_request_id)
     PHP_FE(nebula_count, arginfo_nebula_count)
+    PHP_FE(nebula_propagation_headers, arginfo_nebula_propagation_headers)
     PHP_FE_END
 };
 

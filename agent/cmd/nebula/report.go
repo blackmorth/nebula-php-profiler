@@ -18,6 +18,7 @@ type jsonReport struct {
 	Metrics         map[string]float64       `json:"metrics"`
 	Recommendations []profile.Recommendation `json:"recommendations"`
 	Request         profile.Summary          `json:"request"`
+	Called          []profile.Summary        `json:"called"` // the profiled requests it made to other services
 	Results         []assert.Result          `json:"results"`
 }
 
@@ -25,7 +26,10 @@ func reportOf(m measure, results []assert.Result) jsonReport {
 	if results == nil {
 		results = []assert.Result{}
 	}
-	return jsonReport{Link: m.Link, Metrics: m.Metrics, Recommendations: m.Recommendations, Request: m.Summary, Results: results}
+	if m.Called == nil {
+		m.Called = []profile.Summary{}
+	}
+	return jsonReport{Link: m.Link, Metrics: m.Metrics, Recommendations: m.Recommendations, Request: m.Summary, Called: m.Called, Results: results}
 }
 
 func printReport(w io.Writer, m measure, results []assert.Result, runs int) {
@@ -55,6 +59,9 @@ func printReport(w io.Writer, m measure, results []assert.Result, runs int) {
 	}
 	for _, name := range slices.Sorted(maps.Keys(m.Summary.Metrics)) {
 		fmt.Fprintf(w, "  %-22s %d\n", truncate(name, 22), m.Summary.Metrics[name])
+	}
+	for _, c := range m.Called {
+		fmt.Fprintf(w, "  called: %s %s → %s\n", c.Method, truncate(c.URI, 60), assert.Format("wall", float64(c.WallNs)))
 	}
 	for _, g := range m.IO.Groups {
 		if g.Repeated {

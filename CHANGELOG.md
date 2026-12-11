@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Profiles of the services a request calls: `nebula_propagation_headers()` gives the headers that make a called
+  PHP service profile its part, linked to the caller (`X-Nebula-Parent`, reported as the `parent` fact).
+  `integrations/http-client` adds them for Guzzle, Laravel's Http client and Symfony HttpClient, to the hosts you
+  name only, since they carry the trigger key. The interface links a request to the ones it called (the HTTP
+  calls of the I/O timeline open their profile) and back; `nebula curl` lists them, `--json` under `called`.
+
 ## 1.7.0
 
 - PHP errors and exceptions: an **Errors** view lists the warnings, notices, deprecations, fatal errors and

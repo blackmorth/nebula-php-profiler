@@ -107,8 +107,21 @@ static void test_cookie_values_are_percent_decoded(void)
     CHECK(decode(buf, "") == 0);
 }
 
+static void test_parent_ids_are_digits_only(void)
+{
+    CHECK(nebula_parent_id_valid("7533852034"));
+    CHECK(nebula_parent_id_valid("18446744073709551615"));
+    CHECK(!nebula_parent_id_valid("184467440737095516150"));
+    CHECK(!nebula_parent_id_valid(""));
+    CHECK(!nebula_parent_id_valid(NULL));
+    CHECK(!nebula_parent_id_valid("12a"));
+    CHECK(!nebula_parent_id_valid("-1"));
+    CHECK(!nebula_parent_id_valid("1 "));
+}
+
 int main(void)
 {
+    test_parent_ids_are_digits_only();
     test_cookie_values_are_percent_decoded();
     test_flags();
     test_without_a_key_any_set_flag_profiles();

@@ -203,3 +203,13 @@ func TestEndpointTrendFlagsASlowerEndpoint(t *testing.T) {
 		t.Errorf("too few requests to tell a change: %+v", few)
 	}
 }
+
+func TestACalledRequestNamesItsCaller(t *testing.T) {
+	s := NewStore(10)
+	s.Apply(&protocol.RequestBegin{RequestID: 2, SAPI: "fpm-fcgi", Method: "GET", URI: "/stock", IntervalNs: 1_000_000})
+	s.Apply(&protocol.Facts{RequestID: 2, Entries: []protocol.Fact{{Key: "parent", Value: "7533852034"}}})
+	s.Apply(&protocol.RequestEnd{RequestID: 2, WallNs: 1_000_000})
+	if got := s.Requests("", 10)[0].Parent; got != "7533852034" {
+		t.Errorf("parent: %q", got)
+	}
+}

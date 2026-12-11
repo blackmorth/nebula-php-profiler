@@ -87,6 +87,10 @@ aside {
 .requests .interrupted { color: var(--muted); font-style: italic; }
 .badge { border-radius: 4px; padding: 0 4px; font-size: 11px; }
 .badge.err { background: #3b1d1d; color: var(--bad); }
+.scope-family { padding: 6px 16px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.badge.sub { background: #2a1f3d; color: #c4a5ff; }
+.request-link { color: var(--accent); cursor: pointer; text-decoration: underline dotted; }
+.request-link.sub { font-family: inherit; font-size: 11px; }
 .badge.warn { background: #3d2a10; color: var(--accent); }
 .empty { color: var(--muted); padding: 16px; line-height: 1.7; }
 

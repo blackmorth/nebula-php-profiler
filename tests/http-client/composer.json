@@ -1,0 +1,10 @@
+{
+    "require": {
+        "blackmorth/nebula-http-client": "*",
+        "guzzlehttp/guzzle": "^7.9",
+        "symfony/http-client": "^7.3"
+    },
+    "repositories": [{ "type": "path", "url": "/src/integrations/http-client", "options": { "symlink": false } }],
+    "minimum-stability": "dev",
+    "prefer-stable": true
+}

@@ -33,3 +33,13 @@ function nebula_request_id(): ?string {}
  * @throws ValueError when $name is empty or longer than 100 bytes, or $by is negative, profiled or not
  */
 function nebula_count(string $name, int $by = 1): bool {}
+
+/**
+ * The headers that make a service this request calls profile its part too, its profile linked to this one:
+ * X-Nebula-Profile (nebula.trigger_key, or 1) and X-Nebula-Parent (this profile's id). Empty when nothing is
+ * profiled. Add them to calls to your own services only, never to third parties: they carry the trigger key.
+ * integrations/http-client adds them for Guzzle and Symfony HttpClient.
+ *
+ * @return array<string, string>
+ */
+function nebula_propagation_headers(): array {}

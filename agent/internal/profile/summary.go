@@ -71,6 +71,8 @@ type Summary struct {
 	Errors     uint64 `json:"errors,omitempty"`
 	Exceptions uint64 `json:"exceptions,omitempty"`
 	Fatal      bool   `json:"fatal,omitempty"`
+	// Parent is the profile of the PHP request that called this one with nebula_propagation_headers().
+	Parent string `json:"parent,omitempty"`
 }
 
 func summarize(r *Request, now time.Time) Summary {
@@ -80,7 +82,7 @@ func summarize(r *Request, now time.Time) Summary {
 	}
 	errors, exceptions, fatal := r.errorTotals()
 	return Summary{
-		Errors: errors, Exceptions: exceptions, Fatal: fatal,
+		Errors: errors, Exceptions: exceptions, Fatal: fatal, Parent: r.facts["parent"],
 		ID: FormatID(r.ID), PID: r.PID, SAPI: r.SAPI, Method: r.Method, URI: r.URI, Endpoint: r.Endpoint,
 		Start: r.Start, Done: r.Done, State: r.State(now), ElapsedNs: elapsed, Status: r.Status, WallNs: r.WallNs, CPUNs: r.CPUNs,
 		SampledWallNs: r.SampledWallNs(), PeakMemory: r.PeakMemory, Samples: r.Samples, Dropped: r.Dropped,

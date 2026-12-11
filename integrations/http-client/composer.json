@@ -1,0 +1,13 @@
+{
+    "name": "blackmorth/nebula-http-client",
+    "description": "Profiles the PHP services a profiled request calls, linked to its Nebula PHP Profiler profile: headers for Guzzle and Symfony HttpClient",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.2"
+    },
+    "suggest": {
+        "guzzlehttp/guzzle": "for GuzzleMiddleware (Laravel's Http client too)",
+        "symfony/http-client": "for PropagatingHttpClient"
+    },
+    "autoload": { "psr-4": { "Nebula\\HttpClient\\": "src/" } }
+}
