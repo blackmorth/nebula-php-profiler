@@ -53,6 +53,7 @@ func (s *Store) Recommendations(sel Selector) []Recommendation {
 	f.symfonyDebug()
 	f.filesCheckedOnEveryPage()
 	f.composerAutoload()
+	f.frameworks()
 	f.ioLoops()
 	f.failingCallsAndSlowQueries()
 	f.fileAccess()

@@ -419,8 +419,13 @@ nebula run --assert .nebula.yaml --var base=http://127.0.0.1:8000 -n 3 login.htt
 - **Problems found**: above the views, the recommendations for the selection, the most serious first:
   a fatal error, PHP warnings and deprecations, an exception thrown in a loop, OPcache off or checking files on every request, Xdebug loaded, Symfony in debug mode, AssetMapper checking its
   assets on every page, the Composer autoloader searching for files, query, cache and HTTP loops (N+1), HTTP
-  calls that all fail, slow queries, many file reads or checks, sleeps and external commands. Each one says what
-  it costs per request when that can be measured, and how to fix it.
+  calls that all fail, slow queries, many file reads or checks, sleeps and external commands. Frameworks too:
+  Doctrine reading its mapping or generating proxies on every request, hydrating many rows, loading relations
+  one by one or comparing many entities on flush; Eloquent hydrating many models; Laravel without its config or
+  route cache; Blade, Twig or the Symfony container compiled during requests; a debug toolbar (Debugbar,
+  Telescope, Clockwork, the Symfony profiler) left on. Caches filled at deployment are expected with
+  `APP_ENV=dev` or `local`, and reported as such. Each one says what it costs per request when that can be
+  measured, and how to fix it.
 - **Flame graph**: wider is slower. Click a frame to zoom, type in the search box to highlight a function.
   *Memory allocated* sizes the frames by the memory gained while they ran instead: who allocates.
 - **Call graph**: one box per function, wherever it is called from, and one arrow per caller → callee, as

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Recommendations that know frameworks: Doctrine (mapping read or proxies generated on every request,
+  hydration, lazy loading of relations, costly flush), Eloquent hydration, Laravel config and route caches,
+  Blade, Twig and the Symfony container compiled during requests, debug toolbars left on. Caches that a
+  deployment fills are reported as expected in development.
+
 ## 1.8.0
 
 - Profiles of the services a request calls: `nebula_propagation_headers()` gives the headers that make a called
