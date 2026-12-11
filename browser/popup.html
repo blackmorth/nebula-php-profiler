@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="popup.js"></script>
+</head>
+<body class="popup">
+  <header>
+    <h1><span>●</span> Nebula</h1>
+    <span id="agent" class="muted">agent…</span>
+  </header>
+
+  <p id="permission" class="notice" hidden>
+    The extension needs access to your sites to add the profiling header and read the answers.
+    <button id="grant">Allow access to sites</button>
+  </p>
+
+  <p id="unsupported" class="notice muted" hidden>Open a page of your PHP site to profile it.</p>
+
+  <section id="controls" hidden>
+    <div class="host" id="host"></div>
+    <div class="actions">
+      <button id="toggle">Profile this tab</button>
+      <button id="once">Profile this page once</button>
+    </div>
+  </section>
+
+  <p id="missed" class="notice" hidden></p>
+
+  <section id="list" hidden>
+    <div class="muted">Profiles from this tab</div>
+    <ul class="profiles" id="profiles"></ul>
+  </section>
+
+  <footer>
+    <a id="open-agent">Open Nebula</a>
+    <a id="open-settings">Settings</a>
+  </footer>
+</body>
+</html>

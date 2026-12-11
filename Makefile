@@ -3,7 +3,7 @@ VERSION  ?= dev
 PHP      ?= 8.4
 PHPS     ?= 8.2 8.3 8.4 8.5
 
-.PHONY: help test lint probe-lint probe-test probe-memcheck integration integration-frankenphp bench agent probe probes demo demo-down clean
+.PHONY: help test lint probe-lint probe-test probe-memcheck integration integration-frankenphp browser-test bench agent probe probes browser demo demo-down clean
 
 help:
 	@echo "make test          Go unit tests"
@@ -13,10 +13,12 @@ help:
 	@echo "make probe-test    unit tests of the probe's C, with sanitizers (Docker)"
 	@echo "make integration   end-to-end tests against PHP $(PHPS) (Docker)"
 	@echo "make integration-frankenphp  end-to-end tests with FrankenPHP, classic and worker mode (Docker)"
+	@echo "make browser-test  the browser extension in Chromium against PHP 8.5 (Docker, Node, Playwright)"
 	@echo "make bench         overhead of the probe on PHP $(PHP) (Docker)"
 	@echo "make agent         agent binaries for linux amd64 and arm64 in dist/agent"
 	@echo "make probe         nebula.so for PHP $(PHP) in dist/probe (Docker)"
 	@echo "make probes        nebula.so for PHP $(PHPS)"
+	@echo "make browser       the browser extension as a zip in dist, for Firefox and Chromium"
 	@echo "make demo          demo shop with the profiler: http://localhost:8080 and http://localhost:8082"
 
 test:
@@ -83,6 +85,13 @@ probe:
 
 probes:
 	for v in $(PHPS); do $(MAKE) probe PHP=$$v || exit 1; done
+
+browser-test:
+	tests/browser/run.sh
+
+browser:
+	@mkdir -p dist
+	cd browser && python3 -m zipfile -c ../dist/nebula-browser-extension.zip manifest.json *.js *.html *.css icons
 
 demo:
 	docker compose -f examples/demo/docker-compose.yml up -d --build

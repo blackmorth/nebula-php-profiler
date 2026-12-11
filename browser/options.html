@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="options.js"></script>
+</head>
+<body class="options">
+  <form id="form" class="options">
+    <label>Agent address
+      <input type="url" id="agentUrl" required>
+      <span class="muted">Where the interface of nebula-agent answers: through an SSH tunnel for a remote server.</span>
+    </label>
+    <label>Trigger key
+      <input type="password" id="triggerKey" autocomplete="off">
+      <span class="muted">The server's <code>nebula.trigger_key</code>; leave empty when it has none. Sent only to
+        the site of the profiled tab.</span>
+    </label>
+    <label>Interface password
+      <input type="password" id="password" autocomplete="off">
+      <span class="muted">The agent's <code>-ui-password</code>, if it has one.</span>
+    </label>
+    <label class="check"><input type="checkbox" id="openAfterOnce"> Open the profile after “Profile this page once”</label>
+    <div><button type="submit">Save</button> <span id="saved" class="good" hidden>Saved</span></div>
+  </form>
+</body>
+</html>

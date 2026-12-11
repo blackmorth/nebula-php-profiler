@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- A browser extension for Firefox and Chromium (`browser/`, `nebula-browser-extension-<version>.zip` in the
+  release): profiles a tab or a single page through the `X-Nebula-Profile` header, sent to that site only, and
+  lists the tab's profiles with links to the interface. `make browser-test` drives it in Chromium against PHP.
+
 ## 1.6.1
 
 Fixes from an audit of 1.6.0.

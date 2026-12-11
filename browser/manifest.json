@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "Nebula PHP Profiler",
+  "version": "1.6.1",
+  "description": "Profiles the pages of your PHP site with Nebula: one click to profile a tab or a single page, then open its profile.",
+  "homepage_url": "https://github.com/blackmorth/nebula-php-profiler",
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "permissions": ["declarativeNetRequestWithHostAccess", "webRequest", "storage"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "scripts": ["background.js"],
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Nebula PHP Profiler",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": false
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "nebula-php-profiler@blackmorth.github.io",
+      "strict_min_version": "128.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    }
+  }
+}

@@ -147,6 +147,7 @@ worker's loop (`FrankenPhpWorkerRunner::run` → `frankenphp_handle_request`) an
 | How | When |
 |---|---|
 | `X-Nebula-Profile: 1` header | one web request, from curl, the browser dev tools, Postman… |
+| [browser extension](#browser-extension) | a tab or a single page in Firefox or Chromium, with links to their profiles |
 | `nebula_profile=1` cookie | every request of a site from your browser: the **Browser** button of the interface gives a bookmark that sets and clears it |
 | `nebula curl URL` | one request from a terminal or a CI job, with a summary and budgets, see [Performance budgets in CI](#performance-budgets-in-ci) |
 | `nebula run FILE` | the requests of a `.http` scenario in order (a login, then the pages behind it), see [Scenarios](#scenarios) |
@@ -164,6 +165,23 @@ profiler toolbar and in Laravel Debugbar.
 curl -H 'X-Nebula-Profile: my-secret-key' https://example.com/slow-page
 NEBULA_PROFILE=1 php bin/console app:import
 ```
+
+### Browser extension
+
+[`browser/`](browser/) is an extension for Firefox (128 and later) and Chromium browsers. Its button profiles
+the current tab (every page and fetch it sends to its site, until switched off) or a single page, which then
+opens in the interface, and lists the tab's profiles with their duration and a link to each.
+
+- It adds the `X-Nebula-Profile` header to the requests of that tab to that site only: the trigger key goes to
+  no other site, and no cookie is left behind.
+- Its settings: the agent's address (an SSH tunnel for a remote server), the `nebula.trigger_key` and the
+  `-ui-password`, if any. They stay in the browser.
+- It says when a page comes back without a profile: no probe on that server, or a key it refuses.
+
+Install: the release's `nebula-browser-extension-<version>.zip` (or `make browser`). In Chromium,
+`chrome://extensions`, developer mode, **Load unpacked** on the unzipped folder. In Firefox, until the
+extension is signed by Mozilla, `about:debugging` → **This Firefox** → **Load Temporary Add-on** on the zip
+(gone at restart), or Firefox Developer Edition with `xpinstall.signatures.required` off.
 
 ### Command-line scripts and workers
 
@@ -412,6 +430,7 @@ make probe-memcheck  # a profiled script under Valgrind: memory errors and leaks
 make integration   # builds the extension (no warning allowed, GCC's analyzer on) and profiles real scripts
                    # on PHP 8.2-8.5, CLI and FPM (Docker)
 make integration-frankenphp   # the same with FrankenPHP 8.3-8.5, classic and worker mode
+make browser-test  # the browser extension in Chromium against PHP 8.5 (needs Node and Playwright)
 make bench         # overhead table above
 make probes agent  # release artefacts in dist/
 ```
