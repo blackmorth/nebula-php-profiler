@@ -82,7 +82,9 @@ type Request struct {
 	EventsDropped uint64
 
 	saved bool // written to the data directory, see Persist
-	begun bool // its begin message arrived
+	// inHistory: counted in the history, see RecordHistory; a request loaded from disk was before it was saved.
+	inHistory bool
+	begun     bool // its begin message arrived
 }
 
 // maxEvents bounds the events kept per request, as the probe does (MAX_EVENTS in probe/io.c).

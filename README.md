@@ -22,6 +22,8 @@ No account, no cloud, no change to your code.
 - **Exact call counts**: always for the database, HTTP and file functions, for every function on demand
   (`nebula.call_stats=1`).
 - **Compare** a request with a baseline, function by function.
+- **Trends over weeks**: every profiled request counts in an hourly history per endpoint, so that a sampled
+  production shows which pages got slower this week, from when, and in which functions.
 - **Alerts** to ntfy, Slack or any webhook when an endpoint gets slower, a new fatal error appears or a budget is
   exceeded, see [Alerts](#alerts).
 - **Export** folded stacks for `flamegraph.pl`, [speedscope](https://www.speedscope.app) and others.
@@ -367,6 +369,7 @@ per `-alert-every` (1h); the agent checks every 30 seconds.
 | `-listen` | `127.0.0.1:8082` | interface and API (`NEBULA_LISTEN`) |
 | `-max-requests` | `500` | requests kept, oldest dropped first (with their files) |
 | `-data-dir` | empty, `/var/lib/nebula` in the package and the image | where finished profiles are saved and reloaded at start (`NEBULA_DATA_DIR`); empty keeps them in memory only |
+| `-history-days` | `30` | days of [trends](#reading-the-profile) kept, hour by hour; saved in `-data-dir` (`history.gz`) |
 | `-app-namespace` | `App` | root namespaces of your code, comma-separated (`NEBULA_APP_NAMESPACE`): never folded, coloured green, named as the origin of queries |
 | `-ui-password` | empty | protects the interface and API (user `nebula`); prefer `NEBULA_UI_PASSWORD`, invisible in `ps` |
 | `-allowed-host` | empty | host names the interface answers to besides `localhost` and IP addresses, comma-separated (`NEBULA_ALLOWED_HOST`): the name of a reverse proxy in front of it |
@@ -447,7 +450,15 @@ nebula run --assert .nebula.yaml --var base=http://127.0.0.1:8000 -n 3 login.htt
 - **Endpoints**: requests grouped by method and path, ranked by total time, with p95, peak memory, the trend of
   the latest requests and how much slower or faster the newer half is than the older (from 10 requests). The
   agent keeps `-max-requests` profiles in all (500), shared by every endpoint: with `nebula.sample_rate` in
-  production, that is the latest hours of a busy site; raise it to follow pages over longer.
+  production, that is the latest hours of a busy site. For longer, see Trends.
+- **Trends**: every profiled request also counts, hour by hour, in a history kept for weeks (`-history-days`,
+  30) and saved in `-data-dir`, whatever the number of profiles kept. Per endpoint, over the last 24 hours, 7 or
+  30 days: requests, median, p95, CPU, SQL queries and PHP errors, against the period before. An endpoint opens
+  its course (median, p95 and requests per hour) and the functions whose self time per request changed most.
+  Paths that differ by an id (`/product/12`, a UUID) count as one; with `nebula.sample_rate=0.01` in
+  production, this is continuous profiling of every page.
+
+  <img src="docs/images/trends.png" alt="The Trends view: endpoints over 7 days against the 7 before, the course of one and the functions that grew" width="900">
 - **Compare**: a differential flame graph, the current selection coloured by how each call path changed since a
   baseline request (red slower, blue faster), then the difference per function.
 - **Export**: the selection as a speedscope file, a pprof profile or folded stacks, to open in other tools.
@@ -496,6 +507,8 @@ integers JavaScript represents exactly.
 | `GET /api/profile?requests=id,id` or `?endpoint=GET /path` | merged call tree (no parameter: all requests) |
 | `GET /api/functions?…` | per-function table, same selectors |
 | `GET /api/endpoints` | statistics per endpoint |
+| `GET /api/trends?days=7` | the history: each endpoint over the period and the one before |
+| `GET /api/trends/course?endpoint=…&days=7` | an endpoint hour by hour, and the functions whose self time changed most |
 | `GET /api/recommendations?…` | problems found and how to fix them, same selectors |
 | `GET /api/timeline/{id}?group=1` | samples of one request in time order, with its I/O events |
 | `GET /api/io?…` | queries, HTTP calls and file accesses: totals, groups, and the events of a single request |

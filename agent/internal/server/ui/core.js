@@ -13,6 +13,7 @@ export const state = {
   zoom: null,              // flame graph node zoomed in
   expanded: new Set(),     // call tree paths
   sorts: {},
+  trendEndpoint: '',      // endpoint whose course the Trends view shows
   metric: 'wall',          // flame graph and call graph width: wall or memory
   // Fold the frames a library chains internally (call tree and flame graph); kept across visits.
   group: localStorage.getItem('nebula.group') !== '0',

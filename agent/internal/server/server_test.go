@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/blackmorth/nebula-php-profiler/agent/internal/profile"
 	"github.com/blackmorth/nebula-php-profiler/agent/internal/protocol"
@@ -19,7 +20,7 @@ func testServer(t *testing.T) http.Handler {
 	store.Apply(&protocol.RequestBegin{RequestID: bigID, IntervalNs: 1_000_000, Method: "GET", URI: "/cart?x=1"})
 	store.Apply(&protocol.Sample{RequestID: bigID, Weight: 2, Frames: []string{"{main}", "Cart::total"}})
 	store.Apply(&protocol.RequestEnd{RequestID: bigID, WallNs: 2_500_000, Status: 200})
-	return New(store, "test")
+	return New(store, profile.NewHistory(24*time.Hour), "test")
 }
 
 func get(t *testing.T, h http.Handler, url string) *httptest.ResponseRecorder {
@@ -157,5 +158,24 @@ func TestRequireKnownHostRefusesRebindedNames(t *testing.T) {
 		if rec.Code != want {
 			t.Errorf("Host %s: %d, want %d", host, rec.Code, want)
 		}
+	}
+}
+
+func TestTrends(t *testing.T) {
+	history := profile.NewHistory(24 * time.Hour)
+	history.Record(time.Now(), profile.Summary{Endpoint: "GET /cart/7", WallNs: 4e6}, nil, []profile.Function{{Name: "main", SelfNs: 4e6}})
+	h := New(profile.NewStore(1), history, "test")
+
+	var trends []profile.EndpointTrend
+	if err := json.Unmarshal(get(t, h, "/api/trends?days=1").Body.Bytes(), &trends); err != nil || len(trends) != 1 || trends[0].Endpoint != "GET /cart/{id}" {
+		t.Fatalf("trends: %+v %v", trends, err)
+	}
+	var course profile.EndpointCourse
+	if err := json.Unmarshal(get(t, h, "/api/trends/course?days=1&endpoint=GET+/cart/{id}").Body.Bytes(), &course); err != nil ||
+		len(course.Points) != 24 || course.Points[23].Requests != 1 || course.Functions[0].Name != "main" {
+		t.Errorf("course: %+v %v", course, err)
+	}
+	if rec := get(t, h, "/api/trends/course"); rec.Code != http.StatusBadRequest {
+		t.Errorf("without endpoint: %d", rec.Code)
 	}
 }

@@ -79,4 +79,11 @@ expect "nebula run passes a scenario within budget" "$?" 0
 grep -q "not profiled" /tmp/run.out || { echo "  FAIL nebula run report:"; cat /tmp/run.out; fail=1; }
 set -e
 
+# The history records the ended requests every 5 seconds; a reset of the profiles leaves it.
+sleep 6
+expect "the trends count the profiled requests of the page" \
+	"$(api '/api/trends?days=1' | json 'array_sum(array_map(fn($t) => $t["endpoint"] === "GET /page" ? $t["now"]["requests"] : 0, $d)) >= 3 ? "yes" : "no"')" yes
+expect "the course of an endpoint has the hours of the period" \
+	"$(api '/api/trends/course?days=1&endpoint=GET+/page' | json 'count($d["points"])')" 24
+
 exit $fail

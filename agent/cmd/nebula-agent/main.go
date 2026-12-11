@@ -49,6 +49,7 @@ func main() {
 		"file of budgets (same format as nebula assert) checked against every request")
 	alertLink := flag.String("alert-link", envOr("NEBULA_ALERT_LINK", ""),
 		"address of the interface in alerts, as their readers reach it (default http://<listen>/)")
+	historyDays := flag.Int("history-days", 30, "days of trends kept, hour by hour and endpoint by endpoint (saved in -data-dir)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 
@@ -73,6 +74,17 @@ func main() {
 	if password == "" {
 		password = os.Getenv("NEBULA_UI_PASSWORD")
 	}
+	history := profile.NewHistory(time.Duration(*historyDays) * 24 * time.Hour)
+	if *dataDir != "" {
+		if err := history.Load(*dataDir); err != nil {
+			log.Printf("cannot read the history in %s, starting a new one: %v", *dataDir, err)
+		}
+	}
+	historyKept := make(chan struct{})
+	go func() {
+		store.KeepHistory(history, *dataDir, stopping)
+		close(historyKept)
+	}()
 	webhook := *alertWebhook
 	if webhook == "" {
 		webhook = os.Getenv("NEBULA_ALERT_WEBHOOK")
@@ -99,7 +111,7 @@ func main() {
 		l.Close()
 		log.Fatalf("cannot listen on %s: %v", *listen, err)
 	}
-	handler := server.RequireKnownHost(server.New(store, version), strings.Split(*allowedHosts, ","))
+	handler := server.RequireKnownHost(server.New(store, history, version), strings.Split(*allowedHosts, ","))
 	if password != "" {
 		handler = server.RequirePassword(handler, password)
 	}
@@ -120,6 +132,7 @@ func main() {
 	srv.Shutdown(shutdown)
 	l.Close()
 	close(stopping)
+	<-historyKept // its last save
 	if *dataDir != "" {
 		store.SaveFinished() // requests that ended since the last save
 	}

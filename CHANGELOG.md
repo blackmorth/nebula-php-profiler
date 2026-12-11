@@ -16,6 +16,10 @@
 - Comparison with the base branch: the action keeps the measures of branch builds as an artifact and, on a pull
   request, compares each request with the last build of its base (time, CPU, memory, the counts that changed,
   the functions whose self time changed most). `nebula curl` and `nebula run` take `--save` and `--baseline`.
+- Trends: the agent keeps every profiled request in an hourly history per endpoint for `-history-days` (30),
+  saved in `-data-dir`, beyond the profiles it keeps. The Trends view compares each endpoint over the last day,
+  week or month with the period before (median, p95, CPU, SQL, errors) and opens its course hour by hour with
+  the functions whose self time changed most. Paths that differ by an id count as one. API `/api/trends`.
 
 ## 1.7.0
 

@@ -66,6 +66,7 @@
         <button role="tab" data-view="timeline">Timeline</button>
         <button role="tab" data-view="functions">Functions</button>
         <button role="tab" data-view="endpoints">Endpoints</button>
+        <button role="tab" data-view="trends">Trends</button>
         <button role="tab" data-view="compare">Compare</button>
       </nav>
     </div>
@@ -222,6 +223,44 @@
         </tr></thead>
         <tbody></tbody>
       </table></div>
+    </div>
+
+    <div id="view-trends" class="view" hidden>
+      <div class="toolbar">
+        <label>Period <select id="trend-days" aria-label="Period">
+          <option value="1">Last 24 hours</option>
+          <option value="7" selected>Last 7 days</option>
+          <option value="30">Last 30 days</option>
+        </select></label>
+        <span class="hint">Every profiled request, kept hour by hour for weeks, against the period before. Paths that differ by an id count as one.</span>
+      </div>
+      <p id="trend-empty" class="hint empty" hidden>No request in this period. Profile some, or sample production with nebula.sample_rate.</p>
+      <div class="table-wrap"><table class="sortable" id="trend-table">
+        <thead><tr>
+          <th data-key="endpoint">Endpoint</th>
+          <th data-key="requests" class="num">Requests</th>
+          <th data-key="median_ns" class="num">Median</th>
+          <th data-key="p95_ns" class="num">p95</th>
+          <th data-key="before_ns" class="num" title="Median of the period before">Before</th>
+          <th data-key="change" class="num" title="Median against the period before">Change</th>
+          <th data-key="avg_cpu_ns" class="num">Average CPU</th>
+          <th data-key="sql" class="num" title="SQL queries per request">SQL</th>
+          <th data-key="errors" class="num" title="PHP errors">Errors</th>
+          <th title="Median over the period, oldest first">Course</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table></div>
+      <section id="trend-course" hidden>
+        <h3 id="trend-title"></h3>
+        <p class="hint"><span class="key median"></span> median <span class="key p95"></span> p95 <span class="key requests"></span> requests</p>
+        <div id="trend-chart"></div>
+        <h4>Functions whose self time per request changed most</h4>
+        <p id="trend-fn-empty" class="hint" hidden>No function sampled in this period.</p>
+        <div class="table-wrap"><table id="trend-fn-table">
+          <thead><tr><th>Function</th><th class="num">Before</th><th class="num">Now</th><th class="num">Change</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </section>
     </div>
 
     <div id="view-compare" class="view" hidden>

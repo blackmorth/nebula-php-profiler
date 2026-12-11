@@ -32,10 +32,16 @@ func Measures(s Summary, io IOReport, functions []Function) map[string]float64 {
 
 // RequestMeasures reads the measures of one request from the store; false when it is not kept.
 func (s *Store) RequestMeasures(id uint64) (Summary, map[string]float64, bool) {
+	summary, metrics, _, ok := s.requestMeasures(id)
+	return summary, metrics, ok
+}
+
+func (s *Store) requestMeasures(id uint64) (Summary, map[string]float64, []Function, bool) {
 	summary, ok := s.Request(id)
 	if !ok {
-		return Summary{}, nil, false
+		return Summary{}, nil, nil, false
 	}
 	sel := Selector{IDs: []uint64{id}}
-	return summary, Measures(summary, s.IO(sel), s.Functions(sel)), true
+	functions := s.Functions(sel)
+	return summary, Measures(summary, s.IO(sel), functions), functions, true
 }

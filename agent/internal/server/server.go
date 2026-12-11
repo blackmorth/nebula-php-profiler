@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/blackmorth/nebula-php-profiler/agent/internal/profile"
 )
@@ -18,8 +19,17 @@ import (
 //go:embed ui
 var uiFiles embed.FS
 
+// trendPeriod reads ?days=, 7 by default.
+func trendPeriod(r *http.Request) time.Duration {
+	days, err := strconv.Atoi(r.URL.Query().Get("days"))
+	if err != nil || days < 1 {
+		days = 7
+	}
+	return time.Duration(min(days, 366)) * 24 * time.Hour
+}
+
 // New returns the HTTP handler of the agent.
-func New(store *profile.Store, version string) http.Handler {
+func New(store *profile.Store, history *profile.History, version string) http.Handler {
 	ui, _ := fs.Sub(uiFiles, "ui")
 	mux := http.NewServeMux()
 
@@ -56,6 +66,19 @@ func New(store *profile.Store, version string) http.Handler {
 
 	mux.HandleFunc("GET /api/endpoints", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, store.Endpoints())
+	})
+
+	mux.HandleFunc("GET /api/trends", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, history.Endpoints(time.Now(), trendPeriod(r)))
+	})
+
+	mux.HandleFunc("GET /api/trends/course", func(w http.ResponseWriter, r *http.Request) {
+		endpoint := r.URL.Query().Get("endpoint")
+		if endpoint == "" {
+			http.Error(w, "endpoint is required", http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, history.Course(endpoint, time.Now(), trendPeriod(r)))
 	})
 
 	mux.HandleFunc("GET /api/profile", func(w http.ResponseWriter, r *http.Request) {

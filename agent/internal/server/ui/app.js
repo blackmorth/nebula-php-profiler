@@ -13,6 +13,7 @@ import { drawCompare, drawDiffFlame, renderCompare, showDiffTooltip } from './co
 import { bindGraph, drawGraph, graph } from './graph.js';
 import { lastIO, renderIO } from './io.js';
 import { lastErrors, renderErrors } from './errors.js';
+import { lastTrends, loadTrends, renderTrends } from './trends.js';
 
 function init() {
   for (const tab of document.querySelectorAll('nav button')) tab.addEventListener('click', () => showView(tab.dataset.view));
@@ -73,6 +74,8 @@ function init() {
   bindSort('err-table', () => lastErrors && renderErrors(lastErrors));
   bindSort('fn-table', () => renderFunctions(lastFunctions));
   bindSort('ep-table', () => renderEndpoints(lastEndpoints));
+  bindSort('trend-table', () => renderTrends(lastTrends));
+  $('#trend-days').addEventListener('change', () => loadTrends().catch(showError));
   bindSort('cmp-table', drawCompare);
   $('#baseline').addEventListener('change', () => renderCompare().catch(showError));
 
