@@ -16,6 +16,8 @@
   - counts read "3 PHP warnings and notices in 54 requests" or "1 PHP warning or notice", not "0.0 per request".
 - Call graph: a function above the threshold whose callers are all under it (`preg_match` called from many
   small places) is linked to its nearest shown callers by a dashed arrow, instead of floating at the top.
+- I/O: file paths are cut at their start, so that the end, which names the file, stays visible; the code that
+  ran a statement no longer takes the width of the statement.
 - Interface: the request summary is no longer cut short around 1100 px, and the request list no longer spills over
   the content under 900 px.
 - The demo shop shows every kind of problem: an N+1 query, a slow helper, six calls to a profiled stock

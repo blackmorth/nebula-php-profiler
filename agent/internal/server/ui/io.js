@@ -5,6 +5,12 @@ import { libraryColor, libraryOf, shortName } from './names.js';
 import { sortRows } from './tables.js';
 import { selectScope, subRequests } from './requests.js';
 
+// statementText shows a file path by its end, which names the file: the start is the same directory on every row.
+function statementText(kind, text) {
+  if (kind !== 'file' || !text) return text;
+  return el('span', { class: 'path-tail' }, el('bdi', {}, text));
+}
+
 export const KIND_LABELS = { sql: 'SQL', http: 'HTTP', file: 'File', cache: 'Cache', queue: 'Queue', exec: 'Command', sleep: 'Sleep' };
 
 const KIND_UNITS = { sql: 'queries', http: 'calls', file: 'accesses', cache: 'calls', queue: 'messages', exec: 'commands', sleep: 'sleeps' };
@@ -54,7 +60,7 @@ export function renderIO(report) {
     el('td', {}, el('span', { class: 'io-kind ' + g.kind }, KIND_LABELS[g.kind])),
     el('td', { class: 'statement', title: g.example },
       g.repeated ? el('span', { class: 'loop', title: `Run up to ${g.max_per_request} times in one request from the same place` }, 'loop') : null,
-      g.failed ? el('span', { class: 'badge err' }, `${g.failed} failed`) : null, ' ', g.fingerprint),
+      g.failed ? el('span', { class: 'badge err' }, `${g.failed} failed`) : null, ' ', statementText(g.kind, g.fingerprint)),
     el('td', { class: 'num' }, g.count.toLocaleString()),
     el('td', { class: 'num' + (g.repeated ? ' hot' : '') }, g.max_per_request.toLocaleString()),
     el('td', { class: 'num' }, fmtNs(g.total_ns)),
@@ -89,7 +95,7 @@ export function renderIO(report) {
       el('td', { class: 'statement', title: e.label },
         child ? el('a', { class: 'request-link sub', title: 'Open the profile of the called request',
           onclick: (ev) => { ev.stopPropagation(); selectScope({ kind: 'request', id: child.id }); } }, 'profiled') : null,
-        child ? ' ' : null, e.label || '(no text)'),
+        child ? ' ' : null, statementText(e.kind, e.label) || '(no text)'),
       el('td', { class: 'num' }, failed ? el('span', { class: 'badge err' }, e.status === 1 ? 'failed' : e.status) : (e.status || '')),
       el('td', { class: 'name', title: e.origin }, shortName(e.origin)),
     ), stack);

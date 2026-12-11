@@ -255,6 +255,9 @@ td.trend { padding-top: 2px; padding-bottom: 2px; }
 .bookmarklet-link { background: #f59e0b; color: #111; font-weight: 600; cursor: move; }
 .loop { display: inline-block; border-radius: 4px; padding: 0 5px; margin-right: 4px; font-size: 11px; font-weight: 600; background: #3d2a10; color: var(--accent); }
 .io-wrap td.statement { font-family: var(--mono); font-size: 12px; max-width: 0; width: 55%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The code that ran a statement gets what is left after it, cut short if need be. */
+.io-wrap td.name { max-width: 0; width: 25%; white-space: nowrap; }
+.path-tail { display: inline-block; max-width: 100%; vertical-align: bottom; direction: rtl; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .io-wrap td.hot { color: var(--accent); font-weight: 600; }
 .io-wrap tr.focused td { background: #2a2213; }
 .io-wrap tr.dim td { opacity: 0.35; }
