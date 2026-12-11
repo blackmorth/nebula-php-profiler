@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/blackmorth/nebula-php-profiler/agent/internal/alert"
+	"github.com/blackmorth/nebula-php-profiler/agent/internal/assert"
 	"github.com/blackmorth/nebula-php-profiler/agent/internal/listener"
 	"github.com/blackmorth/nebula-php-profiler/agent/internal/profile"
 	"github.com/blackmorth/nebula-php-profiler/agent/internal/server"
@@ -38,6 +40,15 @@ func main() {
 	allowedHosts := flag.String("allowed-host", envOr("NEBULA_ALLOWED_HOST", ""),
 		"host names the interface answers to besides localhost and IP addresses, comma-separated: the name of a "+
 			"reverse proxy in front of it (refusing other names stops DNS rebinding)")
+	alertWebhook := flag.String("alert-webhook", "", "URL alerts are posted to (ntfy, Slack, any webhook); "+
+		"NEBULA_ALERT_WEBHOOK is read when empty, which keeps a secret URL out of the process list")
+	alertFormat := flag.String("alert-format", envOr("NEBULA_ALERT_FORMAT", "text"), "body of the alerts: text (ntfy), slack or json")
+	alertSlower := flag.Int("alert-slower", 30, "alert when an endpoint gets this many percent slower")
+	alertEvery := flag.Duration("alert-every", time.Hour, "least time between two alerts on the same subject")
+	alertBudgets := flag.String("alert-budgets", envOr("NEBULA_ALERT_BUDGETS", ""),
+		"file of budgets (same format as nebula assert) checked against every request")
+	alertLink := flag.String("alert-link", envOr("NEBULA_ALERT_LINK", ""),
+		"address of the interface in alerts, as their readers reach it (default http://<listen>/)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 
@@ -52,15 +63,26 @@ func main() {
 
 	store := profile.NewStore(*maxRequests)
 	store.SetAppNamespaces(strings.Split(*appNamespaces, ","))
-	stopSaving := make(chan struct{})
+	stopping := make(chan struct{})
 	if *dataDir != "" {
-		if err := store.Persist(*dataDir, 2*time.Second, stopSaving); err != nil {
+		if err := store.Persist(*dataDir, 2*time.Second, stopping); err != nil {
 			log.Fatalf("cannot keep profiles in %s: %v", *dataDir, err)
 		}
 	}
 	password := *uiPassword
 	if password == "" {
 		password = os.Getenv("NEBULA_UI_PASSWORD")
+	}
+	webhook := *alertWebhook
+	if webhook == "" {
+		webhook = os.Getenv("NEBULA_ALERT_WEBHOOK")
+	}
+	if webhook != "" {
+		cfg, err := alertConfig(webhook, *alertFormat, *alertSlower, *alertEvery, *alertBudgets, *alertLink, *listen)
+		if err != nil {
+			log.Fatal(err)
+		}
+		go alert.NewWatcher(cfg, store).Run(30*time.Second, stopping)
 	}
 	l, err := listener.Listen(*socket, os.FileMode(mode))
 	if err != nil {
@@ -97,11 +119,33 @@ func main() {
 	defer cancel()
 	srv.Shutdown(shutdown)
 	l.Close()
-	close(stopSaving)
+	close(stopping)
 	if *dataDir != "" {
 		store.SaveFinished() // requests that ended since the last save
 	}
 	log.Print("nebula-agent stopped")
+}
+
+func alertConfig(webhook, format string, slowerPct int, every time.Duration, budgetsFile, link, listen string) (alert.Config, error) {
+	f, err := alert.ParseFormat(format)
+	if err != nil {
+		return alert.Config{}, err
+	}
+	if link == "" {
+		link = "http://" + listen + "/"
+	}
+	cfg := alert.Config{Webhook: webhook, Format: f, SlowerPct: slowerPct, Every: every, LinkBase: link}
+	if budgetsFile != "" {
+		file, err := os.Open(budgetsFile)
+		if err != nil {
+			return alert.Config{}, err
+		}
+		defer file.Close()
+		if cfg.Budgets, err = assert.Parse(file); err != nil {
+			return alert.Config{}, fmt.Errorf("%s: %w", budgetsFile, err)
+		}
+	}
+	return cfg, nil
 }
 
 func envOr(name, fallback string) string {

@@ -22,6 +22,8 @@ No account, no cloud, no change to your code.
 - **Exact call counts**: always for the database, HTTP and file functions, for every function on demand
   (`nebula.call_stats=1`).
 - **Compare** a request with a baseline, function by function.
+- **Alerts** to ntfy, Slack or any webhook when an endpoint gets slower, a new fatal error appears or a budget is
+  exceeded, see [Alerts](#alerts).
 - **Export** folded stacks for `flamegraph.pl`, [speedscope](https://www.speedscope.app) and others.
 - PHP 8.2 to 8.5: PHP-FPM, CLI and workers, the built-in server, and thread-safe PHP: **FrankenPHP**, in classic
   and worker mode. Linux amd64 and arm64.
@@ -283,6 +285,25 @@ Metrics: `wall`, `cpu`, `memory`, `loops`, `errors` (PHP warnings, notices, depr
 memory `KB`, `MB`, `GB`. `-n 5` sends five requests and checks the median one; `-X`, `-d` and `-H` set the
 method, body and headers; `--json` prints the measures for other tools.
 
+### Alerts
+
+Given a webhook, the agent tells you when, among the requests it profiles (`nebula.sample_rate` in production):
+
+- an endpoint gets slower: its newer half of requests is at least `-alert-slower` percent (30) slower than the
+  older half, as in the Endpoints view;
+- a fatal error or uncaught exception appears in a place it had not seen since it started;
+- a request exceeds a budget of `-alert-budgets`, a file in the format of `nebula curl --assert`.
+
+```sh
+NEBULA_ALERT_WEBHOOK=https://ntfy.sh/my-secret-topic nebula-agent -alert-budgets /etc/nebula/budgets.yaml \
+  -alert-link https://nebula.example.org/
+```
+
+The body is plain text with ntfy's `Title`, `Tags` and `Click` headers by default, `-alert-format slack` posts
+`{"text": …}` (Slack, Mattermost, Rocket.Chat), `json` the alert itself (`kind`, `subject`, `title`, `detail`,
+`link`). Each alert links to the profile, at the address of `-alert-link`. The same subject alerts at most once
+per `-alert-every` (1h); the agent checks every 30 seconds.
+
 ## Settings
 
 | INI setting | Default | Meaning |
@@ -305,6 +326,12 @@ method, body and headers; `--json` prints the measures for other tools.
 | `-app-namespace` | `App` | root namespaces of your code, comma-separated (`NEBULA_APP_NAMESPACE`): never folded, coloured green, named as the origin of queries |
 | `-ui-password` | empty | protects the interface and API (user `nebula`); prefer `NEBULA_UI_PASSWORD`, invisible in `ps` |
 | `-allowed-host` | empty | host names the interface answers to besides `localhost` and IP addresses, comma-separated (`NEBULA_ALLOWED_HOST`): the name of a reverse proxy in front of it |
+| `-alert-webhook` | empty | where [alerts](#alerts) are posted; prefer `NEBULA_ALERT_WEBHOOK`, invisible in `ps` |
+| `-alert-format` | `text` | `text` (ntfy), `slack` or `json` (`NEBULA_ALERT_FORMAT`) |
+| `-alert-slower` | `30` | percent slower an endpoint gets before it alerts |
+| `-alert-budgets` | empty | budgets checked against every request (`NEBULA_ALERT_BUDGETS`) |
+| `-alert-every` | `1h` | least time between two alerts on the same subject |
+| `-alert-link` | `http://<listen>/` | address of the interface in alerts, as their readers reach it (`NEBULA_ALERT_LINK`) |
 
 ### Scenarios
 

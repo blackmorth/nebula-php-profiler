@@ -7,6 +7,9 @@
   `integrations/http-client` adds them for Guzzle, Laravel's Http client and Symfony HttpClient, to the hosts you
   name only, since they carry the trigger key. The interface links a request to the ones it called (the HTTP
   calls of the I/O timeline open their profile) and back; `nebula curl` lists them, `--json` under `called`.
+- Alerts: given `-alert-webhook`, the agent posts when an endpoint gets slower, a new fatal error or uncaught
+  exception appears, or a request exceeds a budget of `-alert-budgets`; as text with ntfy headers, for Slack,
+  or as JSON, each with a link to the profile.
 
 ## 1.7.0
 

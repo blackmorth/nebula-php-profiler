@@ -165,36 +165,8 @@ func (c *client) collect(id string, timeout time.Duration) (measure, error) {
 	}
 	slices.SortFunc(m.Called, func(a, b profile.Summary) int { return a.Start.Compare(b.Start) })
 	m.Link = c.agent + "/#flame&request=" + id
-	m.Metrics = metricsOf(m)
+	m.Metrics = profile.Measures(m.Summary, m.IO, m.Functions)
 	return m, nil
-}
-
-func metricsOf(m measure) map[string]float64 {
-	out := map[string]float64{
-		"wall": float64(m.Summary.WallNs), "cpu": float64(m.Summary.CPUNs), "memory": float64(m.Summary.PeakMemory),
-	}
-	for _, t := range m.IO.Totals {
-		out[t.Kind+".count"] = float64(t.Count)
-		out[t.Kind+".time"] = float64(t.TotalNs)
-	}
-	loops := 0
-	for _, g := range m.IO.Groups {
-		if g.Repeated {
-			loops++
-		}
-	}
-	out["loops"] = float64(loops)
-	out["errors"] = float64(m.Summary.Errors)
-	out["exceptions"] = float64(m.Summary.Exceptions)
-	for name, value := range m.Summary.Metrics {
-		out["metrics["+name+"]"] = float64(value)
-	}
-	for _, f := range m.Functions {
-		if f.Calls > 0 {
-			out["calls["+f.Name+"]"] = float64(f.Calls)
-		}
-	}
-	return out
 }
 
 // median keeps the run whose wall time is the median: its other metrics stay consistent with each other.
