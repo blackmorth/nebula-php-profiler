@@ -97,22 +97,26 @@ aside {
 .content { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .scope-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 8px 16px 0;
   border-bottom: 1px solid var(--line);
 }
-.scope { color: var(--muted); padding-bottom: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The summary keeps its line and the tabs go under it when both do not fit, rather than cutting the summary short
+   and breaking the tab names in two. */
+.scope { flex: 1 1 auto; min-width: 0; color: var(--muted); padding-bottom: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .scope strong { color: var(--text); font-weight: 600; }
-nav { display: flex; gap: 2px; }
+nav { display: flex; max-width: 100%; overflow-x: auto; }
 nav button {
+  white-space: nowrap;
   border: none;
   border-bottom: 2px solid transparent;
   border-radius: 0;
   background: none;
   color: var(--muted);
-  padding: 8px 12px;
+  padding: 8px 8px;
 }
 nav button[aria-selected=true] { color: var(--text); border-bottom-color: var(--accent); }
 
@@ -175,7 +179,9 @@ td.trend { padding-top: 2px; padding-bottom: 2px; }
 
 @media (max-width: 900px) {
   main { flex-direction: column; }
-  aside { width: 100%; max-height: 40vh; border-right: none; border-bottom: 1px solid var(--line); }
+  /* flex: none, or the content, taller than the screen, squeezes the list to nothing and its rows spill over. */
+  aside { flex: none; width: 100%; max-height: 40vh; border-right: none; border-bottom: 1px solid var(--line); }
+  .content { min-height: 0; }
   input[type=search] { min-width: 0; flex: 1; }
 }
 
