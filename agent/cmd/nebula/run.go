@@ -96,7 +96,23 @@ func runScenario(fs *flag.FlagSet, opts *common) {
 	} else {
 		printScenario(os.Stdout, steps, max(1, opts.runs))
 	}
+	if opts.markdown != "" {
+		appendMarkdown(opts.markdown, func(w io.Writer) {
+			for _, s := range steps {
+				if len(s.measures) > 0 {
+					writeMarkdown(w, stepLabel(s.step), s.median, s.results, max(1, opts.runs))
+				}
+			}
+		})
+	}
 	exitOnFailure(failed)
+}
+
+func stepLabel(step scenario.Step) string {
+	if step.Title != "" {
+		return step.Title
+	}
+	return step.Method + " " + step.URL
 }
 
 // runOnce sends every step once. Each run starts without cookies, as a new visitor, and redirects are not
@@ -171,10 +187,7 @@ func printScenario(w io.Writer, steps []stepRun, runs int) {
 		fmt.Fprintf(w, "Median of %d runs\n", runs)
 	}
 	for i, s := range steps {
-		label := s.step.Title
-		if label == "" {
-			label = s.step.Method + " " + s.step.URL
-		}
+		label := stepLabel(s.step)
 		if len(s.measures) == 0 {
 			fmt.Fprintf(w, "%2d. %-40s → %d  (not profiled)\n", i+1, truncate(label, 40), s.status)
 			continue

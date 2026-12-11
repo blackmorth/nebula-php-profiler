@@ -283,7 +283,35 @@ Metrics: `wall`, `cpu`, `memory`, `loops`, `errors` (PHP warnings, notices, depr
 `file`, `exec`, `sleep`, `calls[Function]` for a function counted exactly, and `metrics[name]` for a counter of
 `nebula_count()`. Times take `ns`, `us`, `ms`, `s`;
 memory `KB`, `MB`, `GB`. `-n 5` sends five requests and checks the median one; `-X`, `-d` and `-H` set the
-method, body and headers; `--json` prints the measures for other tools.
+method, body and headers; `--json` prints the measures for other tools, `--markdown FILE` appends the
+report as Markdown.
+
+#### GitHub Action
+
+The action runs `nebula` against the application started earlier in the job (with the probe, and the agent
+from the image or the package), writes the report in the job summary and keeps one comment up to date on the
+pull request:
+
+```yaml
+permissions:
+  pull-requests: write          # for the comment
+steps:
+  # … start the application with the probe, and nebula-agent
+  - uses: blackmorth/nebula-php-profiler/integrations/github-action@v1.8.0
+    with:
+      urls: |
+        http://127.0.0.1:8080/
+        http://127.0.0.1:8080/realisations
+      scenario: tests/checkout.http   # optional, see Scenarios
+      budgets: .nebula.yaml
+      key: ${{ secrets.NEBULA_TRIGGER_KEY }}
+```
+
+Each request gets a section: its time, queries and calls, a table of its budgets and the problems found. The
+step fails when a budget is exceeded (`fail-on-budget: false` keeps it green); the outputs `passed` and `report`
+(the Markdown file) are there for later steps. Other inputs: `agent` (`http://127.0.0.1:8082`), `runs` (5,
+budgets apply to the median), `comment` (`false` for the summary only). Pull requests from forks get a
+read-only token: the comment needs `pull_request_target` or stays off, the summary works either way.
 
 ### Alerts
 

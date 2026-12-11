@@ -1,0 +1,85 @@
+name: Nebula performance budgets
+description: >
+  Profiles requests to an application running in the job with the Nebula probe and agent, checks them against
+  budgets, and reports the result in the job summary and as a pull request comment.
+branding:
+  icon: activity
+  color: purple
+
+inputs:
+  urls:
+    description: URLs to profile, one per line (nebula curl).
+    default: ""
+  scenario:
+    description: A .http scenario to profile (nebula run), for pages behind a login or a form.
+    default: ""
+  budgets:
+    description: The budget file.
+    default: .nebula.yaml
+  agent:
+    description: Address of the agent's interface.
+    default: http://127.0.0.1:8082
+  key:
+    description: The probe's nebula.trigger_key, if set (pass it from a secret).
+    default: "1"
+  runs:
+    description: Times each request is sent; budgets apply to the median.
+    default: "5"
+  comment:
+    description: Post the report on the pull request, updating the same comment on each push. Needs pull-requests write permission.
+    default: "true"
+  fail-on-budget:
+    description: Fail the step when a budget is exceeded.
+    default: "true"
+  version:
+    description: >
+      Version of the nebula command to download, such as 1.8.0. Empty takes the version of the action's tag;
+      without a tag (a branch, a local path), nebula is built from the action's sources, which needs Go.
+    default: ""
+  token:
+    description: Token that posts the comment.
+    default: ${{ github.token }}
+
+outputs:
+  passed:
+    description: '"true" when every budget held.'
+    value: ${{ steps.measure.outputs.passed }}
+  report:
+    description: Path of the Markdown report.
+    value: ${{ steps.measure.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - id: install
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
+      run: bash "$GITHUB_ACTION_PATH/install.sh"
+
+    - id: measure
+      shell: bash
+      env:
+        NEBULA: ${{ steps.install.outputs.nebula }}
+        URLS: ${{ inputs.urls }}
+        SCENARIO: ${{ inputs.scenario }}
+        BUDGETS: ${{ inputs.budgets }}
+        NEBULA_AGENT: ${{ inputs.agent }}
+        NEBULA_TRIGGER_KEY: ${{ inputs.key }}
+        RUNS: ${{ inputs.runs }}
+      run: bash "$GITHUB_ACTION_PATH/measure.sh"
+
+    - if: inputs.comment == 'true' && github.event.pull_request.number
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REPORT: ${{ steps.measure.outputs.report }}
+        PULL_REQUEST: ${{ github.event.pull_request.number }}
+      run: bash "$GITHUB_ACTION_PATH/comment.sh"
+
+    - if: inputs.fail-on-budget == 'true' && steps.measure.outputs.passed != 'true'
+      shell: bash
+      run: |
+        echo "::error::A performance budget is exceeded, see the job summary."
+        exit 1

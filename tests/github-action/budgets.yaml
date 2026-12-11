@@ -1,0 +1,5 @@
+"GET /fast":
+  wall: < 1s
+  sql.count: 0
+"GET /slow":
+  wall: < 10ms

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -47,6 +48,7 @@ func (h *repeated) Set(v string) error { *h = append(*h, v); return nil }
 // common are the options of both commands.
 type common struct {
 	agent, key, budget string
+	markdown           string
 	runs               int
 	asJSON             bool
 	timeout            time.Duration
@@ -58,6 +60,7 @@ func (c *common) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.budget, "assert", "", "budget file to check, .nebula.yaml format")
 	fs.IntVar(&c.runs, "n", 1, "times to send the requests; budgets apply to the median")
 	fs.BoolVar(&c.asJSON, "json", false, "print the measured metrics and results as JSON")
+	fs.StringVar(&c.markdown, "markdown", "", "also append the report as Markdown to this file: a pull request comment, $GITHUB_STEP_SUMMARY")
 	fs.DurationVar(&c.timeout, "timeout", 30*time.Second, "time to wait for a response and for its profile")
 }
 
@@ -139,6 +142,11 @@ func runCurl(fs *flag.FlagSet, opts *common) {
 		}
 	} else {
 		printReport(os.Stdout, m, results, len(measures))
+	}
+	if opts.markdown != "" {
+		appendMarkdown(opts.markdown, func(w io.Writer) {
+			writeMarkdown(w, m.Summary.Method+" "+m.Summary.URI, m, results, len(measures))
+		})
 	}
 	exitOnFailure(results)
 }

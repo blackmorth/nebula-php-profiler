@@ -10,6 +10,9 @@
 - Alerts: given `-alert-webhook`, the agent posts when an endpoint gets slower, a new fatal error or uncaught
   exception appears, or a request exceeds a budget of `-alert-budgets`; as text with ntfy headers, for Slack,
   or as JSON, each with a link to the profile.
+- GitHub Action (`integrations/github-action`): profiles URLs and scenarios in a job, checks their budgets and
+  reports in the job summary and in one pull request comment, updated on each push. `nebula curl` and
+  `nebula run` take `--markdown FILE` for that report.
 
 ## 1.7.0
 

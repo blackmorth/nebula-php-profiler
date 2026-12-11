@@ -52,3 +52,8 @@ Nebula\HttpClient\PropagatingHttpClient:
 Name your own services only: the headers carry `nebula.trigger_key`. A relative URL goes by its `base_uri`
 option. Without the extension, or when the request is not profiled, nothing is added. `make http-client-test`
 checks both clients against PHP with the probe.
+
+## GitHub Action
+
+[`github-action`](github-action/action.yml) checks performance budgets in a job and comments the report on the
+pull request; see [GitHub Action](../README.md#github-action) in the main README.

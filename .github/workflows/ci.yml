@@ -72,3 +72,33 @@ jobs:
         with:
           go-version-file: agent/go.mod
       - run: make http-client-test
+
+  github-action:
+    name: GitHub Action (budgets report)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: agent/go.mod
+      - run: mkdir -p "$RUNNER_TEMP/site" && tests/github-action/start.sh "$RUNNER_TEMP/site"
+      - id: budgets
+        uses: ./integrations/github-action
+        with:
+          urls: |
+            http://127.0.0.1:8095/fast
+            http://127.0.0.1:8095/slow
+          budgets: tests/github-action/budgets.yaml
+          key: secret
+          runs: 3
+          comment: "false"
+          fail-on-budget: "false"
+      - name: the report holds the budget that passed and the one exceeded
+        env:
+          PASSED: ${{ steps.budgets.outputs.passed }}
+          REPORT: ${{ steps.budgets.outputs.report }}
+        run: |
+          test "$PASSED" = false
+          grep -q '^### GET /fast — pass' "$REPORT"
+          grep -q '^### GET /slow — \*\*FAIL\*\*' "$REPORT"
+          grep -q '| `wall < 10ms` | .* | \*\*FAIL\*\* |' "$REPORT"
