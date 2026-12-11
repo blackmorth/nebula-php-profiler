@@ -3,12 +3,14 @@
 #include "sampler.h"
 #include "stack.h"
 #include "protocol.h"
+#include "errors.h"
 
 #include <string.h>
 
 /* Events past this many in one request are only counted: a loop of a million queries must not flood the agent. */
 #define MAX_EVENTS 10000
 #define MAX_EVENT_FRAMES 48
+_Static_assert(NEBULA_MAX_ERROR_FRAMES >= MAX_EVENT_FRAMES, "an error site holds the frames io.c captures");
 #define MAX_OPEN 32
 
 typedef struct {
@@ -118,11 +120,11 @@ ZEND_TLS zend_execute_data   *last_frames[MAX_EVENT_FRAMES];
 ZEND_TLS const zend_function *last_functions[MAX_EVENT_FRAMES];
 ZEND_TLS uint32_t             last_ids[MAX_EVENT_FRAMES];
 
-/* The PHP code that made the call, innermost first: user functions only, the internal ones are the event. */
-static uint16_t capture_frames(zend_execute_data *ex, uint32_t *out)
+/* The PHP code from a frame outwards, innermost first: user functions only, the internal ones are the event. */
+static uint16_t capture_frames(zend_execute_data *from, uint32_t *out)
 {
     uint16_t n = 0;
-    for (zend_execute_data *frame = ex->prev_execute_data; frame && n < MAX_EVENT_FRAMES; frame = frame->prev_execute_data) {
+    for (zend_execute_data *frame = from; frame && n < MAX_EVENT_FRAMES; frame = frame->prev_execute_data) {
         if (frame->func && ZEND_USER_CODE(frame->func->type)) {
             if (n < current.last_count && last_frames[n] == frame && last_functions[n] == frame->func) {
                 out[n] = last_ids[n];
@@ -212,7 +214,7 @@ static void transfer_start(zend_execute_data *ex, const watch *w)
     p->w = w;
     p->start_ns = nebula_mono_ns();
     ZVAL_UNDEF(&p->handle);
-    p->frame_count = capture_frames(ex, p->frames);
+    p->frame_count = capture_frames(ex->prev_execute_data, p->frames);
     zend_hash_index_update_ptr(&transfers, Z_OBJ_HANDLE_P(handle), p);
 }
 
@@ -267,7 +269,7 @@ static void call_begin(zend_execute_data *ex, const watch *w)
             ZVAL_COPY(&p->handle, handle);
         }
     }
-    p->frame_count = capture_frames(ex, p->frames);
+    p->frame_count = capture_frames(ex->prev_execute_data, p->frames);
     p->start_ns = nebula_mono_ns();
 }
 
@@ -368,6 +370,11 @@ static zend_result wrap_functions(void)
         }
     }
     return next_post_startup ? next_post_startup() : SUCCESS;
+}
+
+uint16_t nebula_io_capture_frames(zend_execute_data *from, uint32_t *out)
+{
+    return current.ready ? capture_frames(from, out) : 0;
 }
 
 void nebula_io_minit(void)

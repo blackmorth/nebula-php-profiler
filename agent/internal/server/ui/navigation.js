@@ -9,6 +9,7 @@ import { renderEndpoints, renderFunctions } from './tables.js';
 import { renderCompare } from './compare.js';
 import { drawGraph } from './graph.js';
 import { renderIO } from './io.js';
+import { renderErrors } from './errors.js';
 
 export async function loadView() {
   const q = scopeQuery();
@@ -22,6 +23,8 @@ export async function loadView() {
     else renderTree();
   } else if (state.view === 'io') {
     renderIO(await api('api/io' + suffix));
+  } else if (state.view === 'errors') {
+    renderErrors(await api('api/errors' + suffix));
   } else if (state.view === 'functions') {
     renderFunctions(await api('api/functions' + suffix));
   } else if (state.view === 'endpoints') {
@@ -33,7 +36,7 @@ export async function loadView() {
   }
 }
 
-const VIEWS = ['flame', 'graph', 'tree', 'io', 'timeline', 'functions', 'endpoints', 'compare'];
+const VIEWS = ['flame', 'graph', 'tree', 'io', 'errors', 'timeline', 'functions', 'endpoints', 'compare'];
 
 // The hash is a link to what is on screen: #view, then &request=ID when one request is selected,
 // and &hot on an opened link to unfold the call tree along its most expensive path.

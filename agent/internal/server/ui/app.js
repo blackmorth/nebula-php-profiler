@@ -12,6 +12,7 @@ import { bindSort, lastEndpoints, lastFunctions, renderEndpoints, renderFunction
 import { drawCompare, drawDiffFlame, renderCompare, showDiffTooltip } from './compare.js';
 import { bindGraph, drawGraph, graph } from './graph.js';
 import { lastIO, renderIO } from './io.js';
+import { lastErrors, renderErrors } from './errors.js';
 
 function init() {
   for (const tab of document.querySelectorAll('nav button')) tab.addEventListener('click', () => showView(tab.dataset.view));
@@ -67,6 +68,9 @@ function init() {
   $('#io-search').addEventListener('input', () => lastIO && renderIO(lastIO));
   $('#io-kind').addEventListener('change', () => lastIO && renderIO(lastIO));
   bindSort('io-table', () => lastIO && renderIO(lastIO));
+  $('#err-search').addEventListener('input', () => lastErrors && renderErrors(lastErrors));
+  $('#err-level').addEventListener('change', () => lastErrors && renderErrors(lastErrors));
+  bindSort('err-table', () => lastErrors && renderErrors(lastErrors));
   bindSort('fn-table', () => renderFunctions(lastFunctions));
   bindSort('ep-table', () => renderEndpoints(lastEndpoints));
   bindSort('cmp-table', drawCompare);

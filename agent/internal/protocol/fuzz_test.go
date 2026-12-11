@@ -13,6 +13,7 @@ func FuzzDecode(f *testing.F) {
 		&Frames{RequestID: 1, Entries: []Frame{{ID: 0, Name: "f"}}},
 		&Facts{RequestID: 1, Entries: []Fact{{Key: "opcache", Value: "on"}}},
 		&Metrics{RequestID: 1, Entries: []Metric{{Name: "emails.sent", Value: 1}}},
+		&Errors{RequestID: 1, Entries: []ErrorSite{{Kind: ErrorKindPHP, Type: 2, Count: 3, Message: "m", File: "/f", Line: 1, Frames: []uint32{0}}}},
 		&Events{RequestID: 1, Entries: []Event{{Kind: KindSQL, Label: "SELECT 1", Frames: []uint32{0}}}},
 	} {
 		f.Add(Encode(msg))

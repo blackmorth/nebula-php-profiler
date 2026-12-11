@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- PHP errors and exceptions: an **Errors** view lists the warnings, notices, deprecations, fatal errors and
+  exceptions of the selection, one row per place with its count, message and call stack. The probe records them
+  before the application's error handler and whatever `error_reporting` hides, and exceptions when thrown,
+  caught or not. The request list marks requests with errors; recommendations flag a fatal error, warnings,
+  deprecations and an exception thrown in a loop; `nebula curl` prints them and budgets take `errors` and
+  `exceptions`. Protocol: message type 10 (an older agent ignores it).
 - A browser extension for Firefox and Chromium (`browser/`, `nebula-browser-extension-<version>.zip` in the
   release): profiles a tab or a single page through the `X-Nebula-Profile` header, sent to that site only, and
   lists the tab's profiles with links to the interface. `make browser-test` drives it in Chromium against PHP.

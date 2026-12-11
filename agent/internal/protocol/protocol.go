@@ -22,6 +22,7 @@ const (
 	TypeEvents       = 7
 	TypeFacts        = 8
 	TypeMetrics      = 9
+	TypeErrors       = 10
 )
 
 // Fact is one setting of the PHP that ran a request ("opcache" = "on", "xdebug.mode" = "debug"...).
@@ -60,6 +61,31 @@ const (
 	KindExec    = 6 // proc_open, shell_exec...
 	KindSleep   = 7 // sleep, usleep...
 )
+
+// Kinds of error sites.
+const (
+	ErrorKindLeftOut   = 0 // Count errors of sites the probe had no room for
+	ErrorKindPHP       = 1 // a warning, notice, deprecation, fatal error...
+	ErrorKindException = 2 // a throw, caught or not
+)
+
+// ErrorSite is a place where PHP raised errors or threw exceptions in a request, and how many times.
+type ErrorSite struct {
+	Kind          uint8
+	Type          uint16 // E_WARNING, E_DEPRECATED...; 0 for an exception
+	Count         uint32
+	FirstOffsetNs uint64   // since the start of the request
+	Message       string   // the first raised there; "Class: message" for an exception
+	File          string   // where it was raised, or where the exception was created
+	Line          uint32   //
+	Frames        []uint32 // PHP code of the first one, innermost first
+}
+
+// Errors carries the error sites of a request, sent at its end.
+type Errors struct {
+	RequestID uint64
+	Entries   []ErrorSite
+}
 
 // Frame names a PHP function once per request; events refer to it by id.
 type Frame struct {
@@ -226,6 +252,16 @@ func (r *reader) u64() uint64 {
 	return 0
 }
 
+// u32s reads count values at once; a count beyond the datagram fails the read before anything is allocated.
+func (r *reader) u32s(count int) []uint32 {
+	b := r.take(4 * count)
+	out := make([]uint32, len(b)/4)
+	for i := range out {
+		out[i] = binary.LittleEndian.Uint32(b[4*i:])
+	}
+	return out
+}
+
 func (r *reader) str() string {
 	n := int(r.u16())
 	if b := r.take(n); b != nil {
@@ -294,15 +330,20 @@ func Decode(datagram []byte) (any, error) {
 			m.Entries = append(m.Entries, Metric{Name: r.str(), Value: r.u64()})
 		}
 		msg = m
+	case TypeErrors:
+		e := &Errors{RequestID: r.u64()}
+		for len(r.buf) > 0 && r.err == nil {
+			site := ErrorSite{Kind: r.u8(), Type: r.u16(), Count: r.u32(), FirstOffsetNs: r.u64(), Message: r.str(),
+				File: r.str(), Line: r.u32()}
+			site.Frames = r.u32s(int(r.u16()))
+			e.Entries = append(e.Entries, site)
+		}
+		msg = e
 	case TypeEvents:
 		e := &Events{RequestID: r.u64()}
 		for len(r.buf) > 0 && r.err == nil {
 			ev := Event{Kind: r.u8(), OffsetNs: r.u64(), DurationNs: r.u64(), Status: r.u16(), Label: r.str()}
-			count := int(r.u16())
-			ev.Frames = make([]uint32, 0, count)
-			for i := 0; i < count && r.err == nil; i++ {
-				ev.Frames = append(ev.Frames, r.u32())
-			}
+			ev.Frames = r.u32s(int(r.u16()))
 			e.Entries = append(e.Entries, ev)
 		}
 		msg = e

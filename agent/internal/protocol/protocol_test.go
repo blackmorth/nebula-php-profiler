@@ -21,6 +21,12 @@ func TestRoundTrip(t *testing.T) {
 		&Frames{RequestID: 9, Entries: []Frame{{ID: 0, Name: "App\\Controller::list"}, {ID: 1, Name: "{main}"}}},
 		&Facts{RequestID: 9, Entries: []Fact{{Key: "opcache", Value: "on"}, {Key: "xdebug.mode", Value: "debug"}}},
 		&Metrics{RequestID: 9, Entries: []Metric{{Name: "emails.sent", Value: 2}, {Name: "products", Value: 1 << 40}}},
+		&Errors{RequestID: 9, Entries: []ErrorSite{
+			{Kind: ErrorKindPHP, Type: 8192, Count: 300, FirstOffsetNs: 2_000, Message: "Creation of dynamic property",
+				File: "/app/src/Cart.php", Line: 42, Frames: []uint32{0, 1}},
+			{Kind: ErrorKindException, Count: 1, Message: "RuntimeException: no stock", File: "/app/a.php", Line: 7, Frames: []uint32{}},
+			{Kind: ErrorKindLeftOut, Count: 12, Frames: []uint32{}},
+		}},
 		&Events{RequestID: 9, Entries: []Event{
 			{Kind: KindSQL, OffsetNs: 1_000, DurationNs: 250_000, Label: "SELECT * FROM post WHERE id = ?", Frames: []uint32{0, 1}},
 			{Kind: KindHTTP, OffsetNs: 9_000, DurationNs: 40_000_000, Status: 404, Label: "https://example.org/x", Frames: []uint32{}},

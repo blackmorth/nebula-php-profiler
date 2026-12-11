@@ -9,6 +9,7 @@
 //	  http.count: 0
 //	"*":                # every endpoint
 //	  loops: 0
+//	  errors: 0         # PHP warnings, notices, deprecations; exceptions: throws
 //	  calls[PDOStatement::execute]: <= 30
 //	  metrics[emails.sent]: <= 1   # a counter of nebula_count(), 0 when not counted
 package assert
@@ -104,7 +105,7 @@ var Metrics = map[string]string{
 	"sql.count": "count", "sql.time": "time", "http.count": "count", "http.time": "time",
 	"cache.count": "count", "cache.time": "time", "file.count": "count", "file.time": "time",
 	"queue.count": "count", "queue.time": "time", "exec.count": "count", "exec.time": "time",
-	"sleep.count": "count", "sleep.time": "time",
+	"sleep.count": "count", "sleep.time": "time", "errors": "count", "exceptions": "count",
 }
 
 func checkMetric(metric string) error {

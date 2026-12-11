@@ -24,6 +24,7 @@
 #include "request.h"
 #include "metrics.h"
 #include "jit.h"
+#include "error_hooks.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -254,6 +255,7 @@ static PHP_MINIT_FUNCTION(nebula)
     }
     if (NEBULA_G(enabled) && NEBULA_G(io_events)) {
         nebula_io_minit();
+        nebula_error_hooks_minit();
     }
     return SUCCESS;
 }
@@ -265,6 +267,7 @@ static PHP_MSHUTDOWN_FUNCTION(nebula)
         sapi_module.deactivate = frankenphp_deactivate_next;
     }
     if (NEBULA_G(enabled) && NEBULA_G(io_events)) {
+        nebula_error_hooks_mshutdown();
         nebula_io_mshutdown();
     }
     nebula_sampler_mshutdown();
@@ -333,6 +336,7 @@ static void unit_begin(const char *unit_label)
     }
     if (NEBULA_G(io_events)) {
         nebula_io_request_start();
+        nebula_error_hooks_request_start();
     }
     nebula_sampler_start(nebula_request.interval_ns, sampling);
 }
@@ -350,6 +354,7 @@ static void unit_end(void)
     }
     if (NEBULA_G(io_events)) {
         nebula_io_request_end(nebula_request.id);
+        nebula_error_hooks_request_end();
     }
     send_metrics();
     send_request_end();

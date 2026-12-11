@@ -45,6 +45,7 @@ type savedRequest struct {
 	Facts         map[string]string             `json:"facts,omitempty"`
 	Metrics       map[string]uint64             `json:"metrics,omitempty"`
 	Events        []protocol.Event              `json:"events,omitempty"`
+	ErrorSites    []protocol.ErrorSite          `json:"error_sites,omitempty"`
 	EventsDropped uint64                        `json:"events_dropped,omitempty"`
 	// Timeline: offset, weight and index in Stacks of each sample, in order.
 	Timeline          [][3]uint64 `json:"timeline,omitempty"`
@@ -58,6 +59,7 @@ func toSaved(r *Request) *savedRequest {
 		Samples: r.Samples, Dropped: r.Dropped, FirstSeen: r.FirstSeen, LastSeen: r.LastSeen,
 		Calls: make(map[string]*protocol.CallStat, len(r.calls)), Frames: make(map[uint32]string, len(r.frames)),
 		Events: append([]protocol.Event(nil), r.events...), EventsDropped: r.EventsDropped,
+		ErrorSites: append([]protocol.ErrorSite(nil), r.errorSites...),
 	}
 	index := make(map[*Stack]uint64, len(r.stacks))
 	for _, st := range r.stacks {
@@ -92,7 +94,7 @@ func fromSaved(s *savedRequest) *Request {
 		FirstSeen: s.FirstSeen, LastSeen: s.LastSeen, EventsDropped: s.EventsDropped,
 		// A request saved before its end will never end: its process was gone.
 		Superseded: !s.Done,
-		stackIndex: make(map[uint64]*Stack, len(s.Stacks)), calls: s.Calls, frames: s.Frames, events: s.Events,
+		stackIndex: make(map[uint64]*Stack, len(s.Stacks)), calls: s.Calls, frames: s.Frames, events: s.Events, errorSites: s.ErrorSites,
 		saved: true, begun: true,
 	}
 	for _, st := range s.Stacks {

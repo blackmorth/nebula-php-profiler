@@ -1,6 +1,6 @@
 #!/bin/sh
 # Wait sources (commands, sleeps), memory, timeline, settings and recommendations, the X-Nebula-Request header,
-# the nebula_profile cookie, counters, and nebula curl and nebula run with budgets.
+# the nebula_profile cookie, counters, PHP errors and exceptions, and nebula curl and nebula run with budgets.
 set -eu
 ext="-d extension=/tmp/probe/modules/nebula.so -d nebula.socket_path=/tmp/nebula.sock"
 api() { php -r 'echo file_get_contents("http://127.0.0.1:8082" . $argv[1]);' "$1"; }
@@ -21,6 +21,17 @@ expect "the application's counters add up" "$(api "/api/requests/$id" | json 'js
 expect "nebula_count() without a profile returns false" "$(php $ext -r 'var_dump(nebula_count("a"));')" "bool(false)"
 expect "a bad counter name fails without a profile too" "$(php $ext -r 'try { nebula_count(str_repeat("n", 101)); echo "no error"; } catch (ValueError) { echo "refused"; }')" refused
 expect "the sleeps are recommended away" "$(api /api/recommendations | json 'in_array("sleep", array_column($d, "id")) ? "yes" : "no"')" yes
+
+# Errors are recorded before the application's handler, one row per place; exceptions when thrown, caught or not.
+reset
+NEBULA_PROFILE=1 php $ext /src/tests/integration/errors.php
+sleep 0.3
+errors=$(api /api/errors)
+expect "a deprecation raised in a loop is one row, counted" "$(echo "$errors" | json 'implode(",", array_map(fn($g) => $g["type"] . "x" . $g["count"] . "@" . $g["origin"], array_values(array_filter($d["groups"], fn($g) => $g["level"] === "deprecated"))))')" "E_DEPRECATEDx300@fill"
+expect "a warning swallowed by the error handler is recorded" "$(echo "$errors" | json 'implode(",", array_column(array_filter($d["groups"], fn($g) => $g["level"] === "warning"), "message"))')" 'Undefined array key "qty"'
+expect "caught exceptions are counted where thrown" "$(echo "$errors" | json 'implode(",", array_map(fn($g) => $g["type"] . "x" . $g["count"] . "@" . $g["origin"], array_values(array_filter($d["groups"], fn($g) => $g["level"] === "exception"))))')" "DomainExceptionx6@stock"
+expect "the request list counts them" "$(api /api/requests | json '$d[0]["errors"] . "/" . $d[0]["exceptions"]')" "301/6"
+expect "the exception loop is recommended away" "$(api /api/recommendations | json 'in_array("exception-loop", array_column($d, "id")) ? "yes" : "no"')" yes
 
 # PHP's JIT in function mode breaks under engine interrupts (probe/jit.h): no samples there, right results.
 opcache=$(php -m | grep -qi 'zend opcache' || echo "-d zend_extension=opcache")

@@ -15,6 +15,11 @@
 void nebula_io_minit(void);
 void nebula_io_mshutdown(void);
 void nebula_io_request_start(void);
+/*
+ * The ids of the user functions from a frame outwards, innermost first, at most 48, their names sent with the
+ * events' (frames messages); 0 when no profiled request records events.
+ */
+uint16_t nebula_io_capture_frames(zend_execute_data *from, uint32_t *out);
 /* Sends what is left of the request's events and the call counts, then frees them. */
 void nebula_io_request_end(uint64_t request_id);
 

@@ -87,6 +87,7 @@ aside {
 .requests .interrupted { color: var(--muted); font-style: italic; }
 .badge { border-radius: 4px; padding: 0 4px; font-size: 11px; }
 .badge.err { background: #3b1d1d; color: var(--bad); }
+.badge.warn { background: #3d2a10; color: var(--accent); }
 .empty { color: var(--muted); padding: 16px; line-height: 1.7; }
 
 .content { flex: 1; display: flex; flex-direction: column; min-width: 0; }
@@ -260,3 +261,17 @@ td.trend { padding-top: 2px; padding-bottom: 2px; }
 #io-events tr.stack td { background: var(--panel); }
 #io-events tr.stack ol { list-style: none; margin: 4px 0; padding: 0; font: 12px var(--mono); }
 #io-events tr.stack li { border-left: 3px solid; padding: 1px 8px; margin: 1px 0; }
+
+/* Errors */
+.level { display: inline-block; min-width: 70px; text-align: center; border-radius: 4px; padding: 1px 5px; font-size: 11px; font-weight: 600; }
+.level.fatal { background: #3b1d1d; color: var(--bad); }
+.level.warning { background: #3d2a10; color: var(--accent); }
+.level.exception { background: #2a1f3d; color: #c4a5ff; }
+.level.notice { background: #1e2a44; color: #93b4ff; }
+.level.deprecated { background: #262a30; color: #a8b3c2; }
+.err-type { color: var(--muted); }
+#err-table tr.error-row { cursor: pointer; }
+#err-table tr.stack td { background: var(--panel); }
+#err-table .err-message { font: 12px var(--mono); white-space: pre-wrap; word-break: break-word; margin: 6px 0; }
+#err-table tr.stack ol { list-style: none; margin: 4px 0; padding: 0; font: 12px var(--mono); }
+#err-table tr.stack li { border-left: 3px solid; padding: 1px 8px; margin: 1px 0; }

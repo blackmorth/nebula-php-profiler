@@ -39,6 +39,7 @@ var devEnvironments = map[string]bool{"dev": true, "local": true, "test": true, 
 // Recommendations lists the problems of the selected requests, the most serious first.
 func (s *Store) Recommendations(sel Selector) []Recommendation {
 	io := s.IO(sel)
+	errs := s.Errors(sel)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -47,6 +48,7 @@ func (s *Store) Recommendations(sel Selector) []Recommendation {
 		return []Recommendation{}
 	}
 	f := newFindings(requests, io)
+	f.errors = errs
 	f.phpSettings()
 	f.symfonyDebug()
 	f.filesCheckedOnEveryPage()
@@ -55,6 +57,8 @@ func (s *Store) Recommendations(sel Selector) []Recommendation {
 	f.failingCallsAndSlowQueries()
 	f.fileAccess()
 	f.waits()
+	f.phpErrors()
+	f.exceptionLoops()
 
 	out := f.found
 	sort.SliceStable(out, func(i, j int) bool {
@@ -70,6 +74,7 @@ func (s *Store) Recommendations(sel Selector) []Recommendation {
 type findings struct {
 	requests   []*Request
 	io         IOReport
+	errors     ErrorReport
 	sampledNs  uint64            // sampled wall time of all the requests: the base of every share
 	facts      map[string]string // settings reported by the probe, the last request's winning
 	env        string            // APP_ENV, lower case
@@ -279,6 +284,64 @@ func (f *findings) waits() {
 				Fix:    "Use a PHP library instead of the command, or run it in a background job.", ImpactNs: f.perRequest(t.TotalNs)})
 		}
 	}
+}
+
+// phpErrors reports the errors the application raises: a fatal error first, then warnings and notices (bugs
+// it ignores), then deprecations (code the next major version breaks), counted per request.
+func (f *findings) phpErrors() {
+	byLevel := map[string]uint64{}
+	var fatal *ErrorGroup
+	for i, g := range f.errors.Groups {
+		byLevel[g.Level] += g.Count
+		if g.Level == LevelFatal && fatal == nil {
+			fatal = &f.errors.Groups[i]
+		}
+	}
+	if fatal != nil {
+		message, _, _ := strings.Cut(fatal.Message, "\n")
+		f.add(Recommendation{ID: "fatal-error", Severity: SeverityHigh, Title: "Fatal error: " + message,
+			Detail: fmt.Sprintf("%s:%d, in %d of %d requests.", fatal.File, fatal.Line, fatal.Requests, len(f.requests)),
+			Fix:    "See the Errors view for its call stack."})
+	}
+	n := len(f.requests)
+	if warnings := byLevel[LevelWarning] + byLevel[LevelNotice]; warnings > 0 {
+		f.add(Recommendation{ID: "php-warnings", Severity: SeverityMedium,
+			Title:  fmt.Sprintf("%s PHP warnings and notices per request", perRequestCount(warnings, n)),
+			Detail: "Each one is a bug PHP works around: an undefined variable or key, a wrong type, a failed call.",
+			Fix:    "Fix them from the Errors view, which gives the line and the call stack of each."})
+	}
+	if deprecations := byLevel[LevelDeprecated]; deprecations > 0 {
+		severity := SeverityLow
+		if deprecations/uint64(n) >= 100 {
+			severity = SeverityMedium
+		}
+		f.add(Recommendation{ID: "deprecations", Severity: severity,
+			Title:  fmt.Sprintf("%s deprecations per request", perRequestCount(deprecations, n)),
+			Detail: "Code the next major version of PHP or of a library will refuse. Each one also runs the error handlers, which may log it or build a stack trace, even when error_reporting hides it.",
+			Fix:    "Fix them from the Errors view, the most frequent first."})
+	}
+}
+
+// exceptionLoops reports an exception thrown again and again from one place in a request: exceptions used as
+// control flow, each one building a stack trace.
+func (f *findings) exceptionLoops() {
+	for _, g := range f.errors.Groups {
+		if g.Kind == "exception" && g.MaxPerRequest >= RepeatedAt {
+			f.add(Recommendation{ID: "exception-loop", Severity: SeverityMedium,
+				Title:  fmt.Sprintf("%s thrown up to %d times in one request", g.Type, g.MaxPerRequest),
+				Detail: fmt.Sprintf("%s:%d, from %s. Creating an exception collects the call stack.", g.File, g.Line, g.Origin),
+				Fix:    "Check the condition before instead of catching the exception in a loop, or cache the answer."})
+		}
+	}
+}
+
+// perRequestCount writes count / requests, with one decimal below 10.
+func perRequestCount(count uint64, requests int) string {
+	per := float64(count) / float64(requests)
+	if per < 10 {
+		return strconv.FormatFloat(per, 'f', 1, 64)
+	}
+	return strconv.FormatUint(uint64(per+0.5), 10)
 }
 
 // frameKind marks the frames some recommendations look for, one bit each.

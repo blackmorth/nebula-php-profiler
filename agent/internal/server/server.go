@@ -76,6 +76,12 @@ func New(store *profile.Store, version string) http.Handler {
 		}
 	})
 
+	mux.HandleFunc("GET /api/errors", func(w http.ResponseWriter, r *http.Request) {
+		if sel, ok := selector(w, r); ok {
+			writeJSON(w, store.Errors(sel))
+		}
+	})
+
 	mux.HandleFunc("GET /api/timeline/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id, err := profile.ParseID(r.PathValue("id"))
 		if err != nil {

@@ -70,6 +70,9 @@ type Request struct {
 	metrics map[string]uint64
 	frames  map[uint32]string // frame names the events refer to
 	events  []protocol.Event  // queries, HTTP calls and file accesses, in order
+	// errorSites are where PHP raised errors or threw exceptions, with how many times; the probe's left-out
+	// count comes as a site of kind ErrorKindLeftOut.
+	errorSites []protocol.ErrorSite
 	// derived holds the fingerprint and origin of the first events, see derivedEvents.
 	derived      []eventDerived
 	derivedOfApp uint64
@@ -182,6 +185,8 @@ func (s *Store) Apply(msg any) {
 		s.applyFrames(m)
 	case *protocol.Events:
 		s.applyEvents(m)
+	case *protocol.Errors:
+		s.applyErrors(m)
 	}
 }
 
@@ -284,6 +289,16 @@ func (s *Store) applyMetrics(m *protocol.Metrics) {
 	for _, e := range m.Entries {
 		r.metrics[e.Name] = e.Value
 	}
+}
+
+// maxErrorSites bounds what a request keeps, whatever a datagram claims: the probe sends at most 100 sites.
+const maxErrorSites = 200
+
+// applyErrors records the error sites of a request (type 10 messages, sent at its end).
+func (s *Store) applyErrors(m *protocol.Errors) {
+	r := s.request(m.RequestID)
+	room := maxErrorSites - len(r.errorSites)
+	r.errorSites = append(r.errorSites, m.Entries[:min(len(m.Entries), max(room, 0))]...)
 }
 
 // applyFrames names the frame ids the events refer to.

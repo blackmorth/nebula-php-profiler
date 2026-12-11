@@ -85,6 +85,22 @@ func Encode(msg any) []byte {
 				w.u32(f)
 			}
 		}
+	case *Errors:
+		w.buf[3] = TypeErrors
+		w.u64(m.RequestID)
+		for _, e := range m.Entries {
+			w.buf = append(w.buf, e.Kind)
+			w.u16(e.Type)
+			w.u32(e.Count)
+			w.u64(e.FirstOffsetNs)
+			w.str(e.Message)
+			w.str(e.File)
+			w.u32(e.Line)
+			w.u16(uint16(len(e.Frames)))
+			for _, f := range e.Frames {
+				w.u32(f)
+			}
+		}
 	default:
 		panic("protocol.Encode: unsupported message")
 	}

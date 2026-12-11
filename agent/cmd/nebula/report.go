@@ -43,6 +43,16 @@ func printReport(w io.Writer, m measure, results []assert.Result, runs int) {
 			fmt.Fprintf(w, "  %-22s %v in %s\n", kindLabel[kind], n, assert.Format("wall", m.Metrics[kind+".time"]))
 		}
 	}
+	if s.Errors > 0 {
+		fatal := ""
+		if s.Fatal {
+			fatal = ", one fatal"
+		}
+		fmt.Fprintf(w, "  %-22s %d%s\n", "PHP errors", s.Errors, fatal)
+	}
+	if s.Exceptions > 0 {
+		fmt.Fprintf(w, "  %-22s %d\n", "Exceptions thrown", s.Exceptions)
+	}
 	for _, name := range slices.Sorted(maps.Keys(m.Summary.Metrics)) {
 		fmt.Fprintf(w, "  %-22s %d\n", truncate(name, 22), m.Summary.Metrics[name])
 	}

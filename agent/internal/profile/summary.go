@@ -66,6 +66,11 @@ type Summary struct {
 	HTTPCalls     int    `json:"http_calls"` // HTTP events
 	// Metrics are the application's own counters, nebula_count(); absent when it counted nothing.
 	Metrics map[string]uint64 `json:"metrics,omitempty"`
+	// Errors counts the PHP errors raised (warnings, deprecations...), Exceptions the throws; Fatal marks an
+	// error that stopped the request.
+	Errors     uint64 `json:"errors,omitempty"`
+	Exceptions uint64 `json:"exceptions,omitempty"`
+	Fatal      bool   `json:"fatal,omitempty"`
 }
 
 func summarize(r *Request, now time.Time) Summary {
@@ -73,7 +78,9 @@ func summarize(r *Request, now time.Time) Summary {
 	if !r.Done {
 		elapsed = uint64(r.LastSeen.Sub(r.FirstSeen))
 	}
+	errors, exceptions, fatal := r.errorTotals()
 	return Summary{
+		Errors: errors, Exceptions: exceptions, Fatal: fatal,
 		ID: FormatID(r.ID), PID: r.PID, SAPI: r.SAPI, Method: r.Method, URI: r.URI, Endpoint: r.Endpoint,
 		Start: r.Start, Done: r.Done, State: r.State(now), ElapsedNs: elapsed, Status: r.Status, WallNs: r.WallNs, CPUNs: r.CPUNs,
 		SampledWallNs: r.SampledWallNs(), PeakMemory: r.PeakMemory, Samples: r.Samples, Dropped: r.Dropped,

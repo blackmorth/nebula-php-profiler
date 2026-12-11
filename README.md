@@ -225,7 +225,7 @@ where the extension may be missing. Up to 64 names per profile, 100 bytes each.
 ### Performance budgets in CI
 
 `nebula` (in the agent's packages and image) sends a profiled request, waits for its profile and prints a
-summary: time, queries and calls by kind, loops, slowest functions, recommendations, and a link to the profile.
+summary: time, queries and calls by kind, loops, PHP errors and exceptions, slowest functions, recommendations, and a link to the profile.
 With `--assert`, it checks the budgets of a file and exits with status 1 when one is exceeded, which fails the
 CI job:
 
@@ -237,6 +237,7 @@ CI job:
   http.count: 0
 "*":                       # every endpoint
   loops: 0
+  errors: 0                # no warning, notice or deprecation
   calls[PDOStatement::execute]: <= 30
 ```
 
@@ -244,7 +245,8 @@ CI job:
 nebula curl --agent http://127.0.0.1:8082 --key "$NEBULA_TRIGGER_KEY" --assert .nebula.yaml -n 5 https://staging.example.org/realisations
 ```
 
-Metrics: `wall`, `cpu`, `memory`, `loops`, `<kind>.count` and `<kind>.time` for `sql`, `http`, `cache`, `queue`,
+Metrics: `wall`, `cpu`, `memory`, `loops`, `errors` (PHP warnings, notices, deprecations, fatal errors),
+`exceptions` (throws, caught or not), `<kind>.count` and `<kind>.time` for `sql`, `http`, `cache`, `queue`,
 `file`, `exec`, `sleep`, `calls[Function]` for a function counted exactly, and `metrics[name]` for a counter of
 `nebula_count()`. Times take `ns`, `us`, `ms`, `s`;
 memory `KB`, `MB`, `GB`. `-n 5` sends five requests and checks the median one; `-X`, `-d` and `-H` set the
@@ -260,7 +262,7 @@ method, body and headers; `--json` prints the measures for other tools.
 | `nebula.trigger_key` | empty | when set, the header must equal it |
 | `nebula.sample_rate` | `0` | share of requests profiled without a trigger, from 0 to 1 |
 | `nebula.call_stats` | `0` | exact call counts per function; costs on every call, see below |
-| `nebula.io_events` | `1` | SQL queries, HTTP calls and file reads of profiled requests, see [Reading the profile](#reading-the-profile) |
+| `nebula.io_events` | `1` | SQL queries, HTTP calls, file reads, PHP errors and exceptions of profiled requests, see [Reading the profile](#reading-the-profile) |
 
 | Agent option | Default | Meaning |
 |---|---|---|
@@ -310,7 +312,7 @@ nebula run --assert .nebula.yaml --var base=http://127.0.0.1:8000 -n 3 login.htt
 ![Functions view](docs/images/functions.png)
 
 - **Problems found**: above the views, the recommendations for the selection, the most serious first:
-  OPcache off or checking files on every request, Xdebug loaded, Symfony in debug mode, AssetMapper checking its
+  a fatal error, PHP warnings and deprecations, an exception thrown in a loop, OPcache off or checking files on every request, Xdebug loaded, Symfony in debug mode, AssetMapper checking its
   assets on every page, the Composer autoloader searching for files, query, cache and HTTP loops (N+1), HTTP
   calls that all fail, slow queries, many file reads or checks, sleeps and external commands. Each one says what
   it costs per request when that can be measured, and how to fix it.
@@ -326,6 +328,14 @@ nebula run --assert .nebula.yaml --var base=http://127.0.0.1:8000 -n 3 login.htt
   request, the timeline lists them in order, with a waterfall; click one for its call stack. Also recorded:
   Redis (phpredis) and Memcached commands, AMQP messages, external commands (`proc_open`, `shell_exec`, `exec`,
   `system`, `passthru`, `popen`) and sleeps (`sleep`, `usleep`, `time_nanosleep`).
+- **Errors**: the PHP warnings, notices, deprecations, fatal errors and exceptions, one row per place (a
+  deprecation raised 300 times in a loop is one row, counted), with the message, the file and line, how many
+  requests raised it and the call stack of the first. They are recorded before the application's error handler
+  (Symfony's, Laravel's swallow them) and whatever `error_reporting` hides; exceptions when thrown, caught or
+  not. The request list marks the requests with errors, and a fatal one.
+
+  ![Errors view: a fatal error, a warning, exceptions caught in a loop and a deprecation raised 300 times](docs/images/errors.png)
+
 - **Timeline**: one request over time, as a flame chart: the call stack at each moment, above lanes with its
   queries, calls and sleeps on the same axis (failures in red). Wheel to zoom, drag to move, double-click a
   frame to fit it.
@@ -387,6 +397,7 @@ integers JavaScript represents exactly.
 | `GET /api/recommendations?…` | problems found and how to fix them, same selectors |
 | `GET /api/timeline/{id}?group=1` | samples of one request in time order, with its I/O events |
 | `GET /api/io?…` | queries, HTTP calls and file accesses: totals, groups, and the events of a single request |
+| `GET /api/errors?…` | PHP errors and exceptions, one group per place, with counts and the call stack of the first |
 | `GET /api/collapsed?…` | folded stacks, one `frame;frame value` line per stack (microseconds) |
 | `GET /api/speedscope?…` | a [speedscope](https://www.speedscope.app) file, one profile per request, samples in time order |
 | `GET /api/pprof?…` | the selection merged in a gzipped pprof profile: wall, CPU, samples, memory (`go tool pprof`, Pyroscope, Grafana) |

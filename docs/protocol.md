@@ -138,6 +138,28 @@ end message: the totals, each name once.
 | · name | string | at most 100 bytes, 64 names per unit |
 | · value | u64 | |
 
+## 10 · errors
+
+The PHP errors (warnings, notices, deprecations, fatal errors) and exceptions of a unit, sent at its end, after
+its last frames and events and before its end message: one entry per site, where a site is the kind, the type,
+the file and the line. PHP's error observer sees an error before the application's error handler and whatever
+`error_reporting` says; the exception hook sees every throw, caught or not. At most 100 sites per unit: the errors
+of further sites are counted in a last entry of kind 0. Entries that do not fit a datagram go on in another.
+
+| Field | Type | |
+|---|---|---|
+| request id | u64 | |
+| entries | repeated until the end of the datagram | |
+| · kind | u8 | 1 PHP error, 2 exception; 0 the errors of sites left out, in count |
+| · type | u16 | `E_WARNING`, `E_DEPRECATED`... (PHP's values); 0 for an exception |
+| · count | u32 | times raised at that site in the unit |
+| · first offset | u64 | nanoseconds from the start of the unit to the first one |
+| · message | string | the first one's, at most 1,000 bytes; `Class: message` for an exception |
+| · file | string | where it was raised (where the exception was created), at most 512 bytes |
+| · line | u32 | |
+| · frame count | u16 | |
+| · frames | u32 × count | ids of the PHP functions of the first one (frames, type 6), innermost first, user code only |
+
 ## Compatibility
 
 Changing a message means a new protocol version. The agent refuses other versions and counts those datagrams
@@ -145,7 +167,7 @@ as malformed (`/api/status`), so a mismatched probe and agent show up instead of
 
 New message types are added without changing the version: an agent skips the types it does not know, so a
 newer probe still works with an older agent. Heartbeats (type 5) came in 1.1.0, frames and events (types 6 and
-7) in 1.3.0, facts (type 8) in 1.4.0, metrics (type 9) in 1.6.0.
+7) in 1.3.0, facts (type 8) in 1.4.0, metrics (type 9) in 1.6.0, errors (type 10) in 1.7.0.
 
 The agent's socket holds few datagrams (`net.unix.max_dgram_qlen`, 10 by default): the probe never waits for
 samples and events, which are dropped and counted when the socket is full, but waits up to 2 ms to send the

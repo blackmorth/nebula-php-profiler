@@ -50,6 +50,8 @@ function renderRequests() {
   list.replaceChildren(...rows.map((r) => {
     const time = new Date(r.start).toLocaleTimeString();
     const err = r.status >= 500 ? el('span', { class: 'badge err' }, r.status) : null;
+    const errors = r.fatal ? el('span', { class: 'badge err', title: 'A fatal error stopped it' }, 'fatal')
+      : r.errors ? el('span', { class: 'badge warn', title: 'PHP warnings, notices and deprecations: see Errors' }, `${r.errors} error${r.errors > 1 ? 's' : ''}`) : null;
     const li = el('li', { title: r.uri, onclick: () => selectScope({ kind: 'request', id: r.id }) },
       el('span', { class: 'uri' }, r.method ? el('span', { class: 'method' }, r.method) : null, r.uri || '(no uri)'),
       el('span', { class: 'wall' }, r.done ? fmtNs(r.wall_ns) : el('span', { class: r.state }, `${r.state} ${fmtNs(r.elapsed_ns)}`)),
@@ -57,7 +59,7 @@ function renderRequests() {
         r.done
           ? `${time} · ${r.status || r.sapi} · CPU ${fmtNs(r.cpu_ns)} · ${fmtBytes(r.peak_memory)} · ${r.samples} samples`
           : `${time} · ${r.sapi} · thread ${r.pid} · ${r.samples} samples`,
-        r.dropped ? ` · ${r.dropped} lost` : '', ' ', err),
+        r.dropped ? ` · ${r.dropped} lost` : '', ' ', err, ' ', errors),
     );
     if (state.scope.kind === 'request' && state.scope.id === r.id) li.classList.add('selected');
     return li;

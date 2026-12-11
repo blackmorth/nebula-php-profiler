@@ -62,6 +62,7 @@
         <button role="tab" data-view="graph">Call graph</button>
         <button role="tab" data-view="tree">Call tree</button>
         <button role="tab" data-view="io">I/O</button>
+        <button role="tab" data-view="errors">Errors</button>
         <button role="tab" data-view="timeline">Timeline</button>
         <button role="tab" data-view="functions">Functions</button>
         <button role="tab" data-view="endpoints">Endpoints</button>
@@ -143,6 +144,32 @@
           <thead><tr><th class="num">At</th><th class="waterfall">Duration</th><th>Kind</th><th>Statement</th><th class="num">Status</th><th>Called from</th></tr></thead>
           <tbody></tbody>
         </table>
+      </div>
+    </div>
+
+    <div id="view-errors" class="view" hidden>
+      <div class="toolbar">
+        <input id="err-search" type="search" placeholder="Filter messages and files…" aria-label="Filter messages and files">
+        <select id="err-level" aria-label="Level">
+          <option value="">All levels</option><option value="fatal">Fatal</option><option value="warning">Warnings</option><option value="exception">Exceptions</option><option value="notice">Notices</option><option value="deprecated">Deprecations</option>
+        </select>
+        <span class="hint">One row per place. Recorded before the application's error handler and whatever error_reporting says; exceptions are counted when thrown, caught or not.</span>
+      </div>
+      <div id="err-totals" class="io-totals"></div>
+      <div class="table-wrap io-wrap">
+        <table class="sortable" id="err-table">
+          <thead><tr>
+            <th data-key="seriousness">Level</th>
+            <th data-key="message">Message</th>
+            <th data-key="file">Where</th>
+            <th data-key="count" class="num">Count</th>
+            <th data-key="max_per_request" class="num">Most in a request</th>
+            <th data-key="requests" class="num">Requests</th>
+            <th data-key="origin">Raised from</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+        <p id="err-empty" class="empty" hidden>No PHP error and no exception in the selection.</p>
       </div>
     </div>
 

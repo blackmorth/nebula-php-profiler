@@ -171,6 +171,8 @@ func metricsOf(m measure) map[string]float64 {
 		}
 	}
 	out["loops"] = float64(loops)
+	out["errors"] = float64(m.Summary.Errors)
+	out["exceptions"] = float64(m.Summary.Exceptions)
 	for name, value := range m.Summary.Metrics {
 		out["metrics["+name+"]"] = float64(value)
 	}
