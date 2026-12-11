@@ -172,6 +172,8 @@ NEBULA_PROFILE=1 php bin/console app:import
 the current tab (every page and fetch it sends to its site, until switched off) or a single page, which then
 opens in the interface, and lists the tab's profiles with their duration and a link to each.
 
+<img src="docs/images/browser-extension.png" alt="The extension's popup: a tab profiled, its pages and fetches listed with their duration" width="340">
+
 - It adds the `X-Nebula-Profile` header to the requests of that tab to that site only: the trigger key goes to
   no other site, and no cookie is left behind.
 - Its settings: the agent's address (an SSH tunnel for a remote server), the `nebula.trigger_key` and the
