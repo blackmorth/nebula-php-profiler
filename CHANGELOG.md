@@ -7,6 +7,13 @@
 - Pull request reports: a function or a metric missing from the base reads "new", a change that rounds to 0%
   reads "=", and only functions that changed by 2 ms or 5% of the request are listed, so that one sample more
   or less is not reported.
+- Recommendations checked on a real Symfony application (an ERP, FrankenPHP in worker mode):
+  - a new one names a Doctrine query parameter given without its type (a `DateTimeImmutable`) that Doctrine takes
+    for an entity, throwing a MappingException on every query, instead of an exception loop and "Doctrine reads
+    the mapping on every request";
+  - a cache that only the first requests fill (Twig templates, Doctrine metadata after a worker start) is reported
+    as a warm-up, "in 16 of 54 requests", at low severity; with fewer than 4 requests, no "on every request";
+  - counts read "3 PHP warnings and notices in 54 requests" or "1 PHP warning or notice", not "0.0 per request".
 - The demo shop shows every kind of problem: an N+1 query, a slow helper, six calls to a profiled stock
   service, a report holding 100 MB, warnings, deprecations and exceptions. The README starts with what Nebula
   finds, with screenshots of that demo, and how to use it in development, CI and production.

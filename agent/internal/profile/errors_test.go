@@ -70,10 +70,10 @@ func TestErrorsAreRecommendedAway(t *testing.T) {
 	if r := found["fatal-error"]; r.Severity != SeverityHigh || r.Title != "Fatal error: Uncaught Error: Call to undefined function f()" {
 		t.Errorf("fatal: %+v", r)
 	}
-	if r := found["deprecations"]; r.Severity != SeverityMedium || r.Title != "150 deprecations per request" {
+	if r := found["deprecations"]; r.Severity != SeverityMedium || r.Title != "150 deprecations" {
 		t.Errorf("deprecations: %+v", r)
 	}
-	if r := found["php-warnings"]; r.Title != "1.0 PHP warnings and notices per request" {
+	if r := found["php-warnings"]; r.Title != "1 PHP warning or notice" {
 		t.Errorf("warnings: %+v", r)
 	}
 	if r := found["exception-loop"]; r.Title != "App\\OutOfStock thrown up to 6 times in one request" {

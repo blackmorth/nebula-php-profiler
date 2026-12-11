@@ -54,6 +54,7 @@ func (s *Store) Recommendations(sel Selector) []Recommendation {
 	f.filesCheckedOnEveryPage()
 	f.composerAutoload()
 	f.frameworks()
+	f.doctrineParameterTypes()
 	f.ioLoops()
 	f.failingCallsAndSlowQueries()
 	f.fileAccess()
@@ -309,7 +310,7 @@ func (f *findings) phpErrors() {
 	n := len(f.requests)
 	if warnings := byLevel[LevelWarning] + byLevel[LevelNotice]; warnings > 0 {
 		f.add(Recommendation{ID: "php-warnings", Severity: SeverityMedium,
-			Title:  fmt.Sprintf("%s PHP warnings and notices per request", perRequestCount(warnings, n)),
+			Title:  countPerRequest(warnings, n, "PHP warning or notice", "PHP warnings and notices"),
 			Detail: "Each one is a bug PHP works around: an undefined variable or key, a wrong type, a failed call.",
 			Fix:    "Fix them from the Errors view, which gives the line and the call stack of each."})
 	}
@@ -319,7 +320,7 @@ func (f *findings) phpErrors() {
 			severity = SeverityMedium
 		}
 		f.add(Recommendation{ID: "deprecations", Severity: severity,
-			Title:  fmt.Sprintf("%s deprecations per request", perRequestCount(deprecations, n)),
+			Title:  countPerRequest(deprecations, n, "deprecation", "deprecations"),
 			Detail: "Code the next major version of PHP or of a library will refuse. Each one also runs the error handlers, which may log it or build a stack trace, even when error_reporting hides it.",
 			Fix:    "Fix them from the Errors view, the most frequent first."})
 	}
@@ -329,7 +330,7 @@ func (f *findings) phpErrors() {
 // control flow, each one building a stack trace.
 func (f *findings) exceptionLoops() {
 	for _, g := range f.errors.Groups {
-		if g.Kind == "exception" && g.MaxPerRequest >= RepeatedAt {
+		if g.Kind == "exception" && g.MaxPerRequest >= RepeatedAt && !isUntypedDoctrineParameter(g) {
 			f.add(Recommendation{ID: "exception-loop", Severity: SeverityMedium,
 				Title:  fmt.Sprintf("%s thrown up to %d times in one request", g.Type, g.MaxPerRequest),
 				Detail: fmt.Sprintf("%s:%d, from %s. Creating an exception collects the call stack.", g.File, g.Line, g.Origin),
@@ -338,13 +339,31 @@ func (f *findings) exceptionLoops() {
 	}
 }
 
-// perRequestCount writes count / requests, with one decimal below 10.
-func perRequestCount(count uint64, requests int) string {
-	per := float64(count) / float64(requests)
-	if per < 10 {
-		return strconv.FormatFloat(per, 'f', 1, 64)
+// countPerRequest says how many there are in the requests: "3 deprecations" in one request, "1.5 deprecations per
+// request", or "5 deprecations in 54 requests" when most requests have none.
+func countPerRequest(count uint64, requests int, singular, plural string) string {
+	word := plural
+	if count == 1 {
+		word = singular
 	}
-	return strconv.FormatUint(uint64(per+0.5), 10)
+	per := float64(count) / float64(requests)
+	switch {
+	case requests == 1:
+		return fmt.Sprintf("%d %s", count, word)
+	case per < 1:
+		return fmt.Sprintf("%d %s in %d requests", count, word, requests)
+	case per < 10:
+		return strings.TrimSuffix(strconv.FormatFloat(per, 'f', 1, 64), ".0") + " " + plural + " per request"
+	}
+	return strconv.FormatUint(uint64(per+0.5), 10) + " " + plural + " per request"
+}
+
+// plural writes a count and its noun: "1 request", "3 requests".
+func plural(n int, singular, plural string) string {
+	if n == 1 {
+		return "1 " + singular
+	}
+	return strconv.Itoa(n) + " " + plural
 }
 
 // frameKind marks the frames some recommendations look for, one bit each.
