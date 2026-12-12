@@ -141,7 +141,10 @@ static void test_frame_names(void)
     check_name(&ex, false, "eval()");
     ex.func = make(sizeof(zend_function));
     ex.func->type = ZEND_INTERNAL_FUNCTION;
-    check_name(&ex, false, "{unknown}");
+    check_name(&ex, false, "{fiber}"); /* the internal function, without a name, that runs a fiber */
+    ex.func = make(sizeof(zend_function));
+    ex.func->type = ZEND_USER_FUNCTION;
+    check_name(&ex, false, "{unknown}"); /* code without a name or a file */
     ex.func = NULL;
     char out[8];
     CHECK(nebula_frame_name(&ex, false, out, sizeof(out)) == 0, "a frame without function has no name");
