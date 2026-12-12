@@ -74,7 +74,7 @@ jobs:
       - run: make http-client-test
 
   cache:
-    name: Redis and Memcached commands
+    name: Redis, Memcached and AMQP commands
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
