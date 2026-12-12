@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Stands in for the GitHub CLI so comment.sh can be tested without a repository.
+
+Comments live in $FAKE_GH_STATE (a JSON list). Only the calls comment.sh makes
+are understood; anything else fails loudly so a change in comment.sh is noticed.
+"""
+import json
+import os
+import sys
+
+state_path = os.environ["FAKE_GH_STATE"]
+comments = json.load(open(state_path)) if os.path.exists(state_path) else []
+args = sys.argv[1:]
+
+
+def save():
+    json.dump(comments, open(state_path, "w"))
+
+
+def body_from(args):
+    field = args[args.index("-F") + 1]
+    assert field.startswith("body=@"), field
+    return open(field[len("body=@"):]).read()
+
+
+if args[:2] == ["api", "--paginate"] and "--jq" in args:
+    # The filter comment.sh passes: ids of the comments that start with the marker.
+    marker = "<!-- nebula-budgets -->"
+    assert marker in args[args.index("--jq") + 1]
+    for comment in comments:
+        if comment["body"].startswith(marker):
+            print(comment["id"])
+elif args[:3] == ["api", "-X", "POST"] and args[3].endswith("/comments"):
+    comments.append({"id": len(comments) + 100, "body": body_from(args)})
+    save()
+elif args[:3] == ["api", "-X", "PATCH"] and "/issues/comments/" in args[3]:
+    wanted = int(args[3].rsplit("/", 1)[1])
+    for comment in comments:
+        if comment["id"] == wanted:
+            comment["body"] = body_from(args)
+    save()
+else:
+    sys.exit("fake gh: unexpected call: " + " ".join(args))

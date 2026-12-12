@@ -91,6 +91,7 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: agent/go.mod
+      - run: tests/github-action/comment-test.sh
       - run: mkdir -p "$RUNNER_TEMP/site" && tests/github-action/start.sh "$RUNNER_TEMP/site"
       - id: budgets
         uses: ./integrations/github-action
