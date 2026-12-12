@@ -39,7 +39,7 @@ typedef struct {
     uint32_t          arg;
 } watch;
 
-#define NEBULA_WATCH_COUNT 139
+#define NEBULA_WATCH_COUNT 141
 extern const watch nebula_watches[NEBULA_WATCH_COUNT];
 
 /* Longest text kept for an event: a statement or URL past this is cut. */
@@ -58,7 +58,7 @@ bool nebula_is_http_url(const zend_string *s);
 
 /*
  * The watch of a wrapped function, found on each of its calls, profiled or not: by the addresses of its name
- * and class in an open-addressing table built once, rather than by comparing names with the 139 watches. The
+ * and class in an open-addressing table built once, rather than by comparing names with the 141 watches. The
  * copy of a method in a PHP subclass keeps the interned name and the internal class of the original.
  */
 #define NEBULA_WATCH_INDEX_SIZE 512 /* a power of two, over twice NEBULA_WATCH_COUNT */
