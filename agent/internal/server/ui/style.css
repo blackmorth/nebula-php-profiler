@@ -257,6 +257,9 @@ td.trend { padding-top: 2px; padding-bottom: 2px; }
 .io-wrap td.statement { font-family: var(--mono); font-size: 12px; max-width: 0; width: 55%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The code that ran a statement gets what is left after it, cut short if need be. */
 .io-wrap td.name { max-width: 0; width: 25%; white-space: nowrap; }
+/* An error's message is what there is to read: it wraps, up to three lines, instead of being cut on one. */
+#err-table td.statement { white-space: normal; overflow-wrap: anywhere; }
+#err-table .clamp { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .path-tail { display: inline-block; max-width: 100%; vertical-align: bottom; direction: rtl; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .io-wrap td.hot { color: var(--accent); font-weight: 600; }
 .io-wrap tr.focused td { background: #2a2213; }
