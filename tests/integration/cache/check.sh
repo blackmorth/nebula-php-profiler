@@ -3,7 +3,12 @@
 # that Redis commands are recorded as cache events, named by command and key.
 set -eu
 # Without igbinary, lzf or zstd: no library to install, the extension alone.
-printf '\n\n\n\n\n\n' | pecl install redis >/tmp/pecl.log 2>&1 || { tail -20 /tmp/pecl.log; exit 1; }
+# PECL sometimes answers that it has no release: three tries.
+for try in 1 2 3; do
+    printf '\n\n\n\n\n\n' | pecl install redis >/tmp/pecl.log 2>&1 && break
+    [ "$try" = 3 ] && { tail -20 /tmp/pecl.log; exit 1; }
+    sleep 5
+done
 cp -r /src/probe /tmp/probe && cd /tmp/probe
 phpize >/dev/null && ./configure --enable-nebula >/dev/null && make -j"$(nproc)" >/dev/null 2>&1
 cd /
@@ -28,4 +33,10 @@ expect "the loop is charged to the application code" "$(group 'GET product:?' or
 expect "other commands are recorded too" "$(group 'HSET cart:?' count) $(group 'DEL session:?' count)" "1 1"
 total=$(printf '%s' "$io" | php -r '$t = array_column(json_decode(stream_get_contents(STDIN), true)["totals"], "count", "kind"); echo $t["cache"] ?? 0;')
 expect "every command is counted" "$total" 9
+
+php -r 'file_get_contents("http://127.0.0.1:8082/api/reset", false, stream_context_create(["http" => ["method" => "POST", "header" => "X-Nebula-Action: reset"]]));'
+NEBULA_PROFILE=1 $php_nebula /src/tests/integration/cache/redis-cluster.php
+sleep 0.3
+io=$(php -r 'echo file_get_contents("http://127.0.0.1:8082/api/io");')
+expect "RedisCluster commands are recorded the same way" "$(group 'SET order:?' count) $(group 'GET order:?' count)" "1 1"
 exit $fail

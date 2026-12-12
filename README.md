@@ -494,7 +494,7 @@ nebula run --assert .nebula.yaml --var base=http://127.0.0.1:8000 -n 3 login.htt
   a statement whatever its values; *loop* marks one run 5 times or more from the same place in one request,
   *Called from* names the first frame of your code (`-app-namespace`) or template that made it. For one
   request, the timeline lists them in order, with a waterfall; click one for its call stack. Also recorded:
-  Redis (phpredis) and Memcached commands, AMQP messages, external commands (`proc_open`, `shell_exec`, `exec`,
+  Redis (phpredis, `Redis` and `RedisCluster`) and Memcached commands, AMQP messages, external commands (`proc_open`, `shell_exec`, `exec`,
   `system`, `passthru`, `popen`) and sleeps (`sleep`, `usleep`, `time_nanosleep`).
 - **Errors**: the PHP warnings, notices, deprecations, fatal errors and exceptions, one row per place (a
   deprecation raised 300 times in a loop is one row, counted), with the message, the file and line, how many

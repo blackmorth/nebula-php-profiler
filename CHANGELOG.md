@@ -11,6 +11,8 @@
 - Pull request reports: a function or a metric missing from the base reads "new", a change that rounds to 0%
   reads "=", and only functions that changed by 2 ms or 5% of the request are listed, so that one sample more
   or less is not reported.
+- Probe: `RedisCluster` commands are recorded like those of `Redis`. A new test runs the Redis watches against a
+  Redis server and a Redis Cluster (`make cache-test`, and a CI job); none had run before.
 - Probe: `mysqli::execute_query()` and `mysqli_execute_query()` (PHP 8.2+) are recorded like `mysqli::query()`.
 - Recommendations checked on a real Symfony application (an ERP, FrankenPHP in worker mode):
   - a new one names a Doctrine query parameter given without its type (a `DateTimeImmutable`) that Doctrine takes
