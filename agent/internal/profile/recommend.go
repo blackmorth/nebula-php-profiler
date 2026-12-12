@@ -3,6 +3,7 @@ package profile
 import (
 	"fmt"
 	"math/bits"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,6 +32,11 @@ type Recommendation struct {
 	Fix      string   `json:"fix"`
 	// ImpactNs is the time per request the problem costs, as far as it can be measured; 0 when it cannot.
 	ImpactNs uint64 `json:"impact_ns"`
+	// Related are the other problems with the same cause, the most serious first: fixing one fixes them all, or
+	// most of them.
+	Related []Recommendation `json:"related,omitempty"`
+	// cause names the statement (see ioCause) the problem comes from; empty when it is not known to be one.
+	cause string
 }
 
 // devEnvironments are APP_ENV values where checking files for changes is expected.
@@ -55,8 +61,8 @@ func (s *Store) Recommendations(sel Selector) []Recommendation {
 	f.composerAutoload()
 	f.frameworks()
 	f.doctrineParameterTypes()
+	f.failingCallsAndSlowQueries() // before the loops: as serious, a service that fails leads its loop
 	f.ioLoops()
-	f.failingCallsAndSlowQueries()
 	f.fileAccess()
 	f.waits()
 	f.phpErrors()
@@ -71,7 +77,48 @@ func (s *Store) Recommendations(sel Selector) []Recommendation {
 		}
 		return out[i].ImpactNs > out[j].ImpactNs
 	})
+	return gatherByCause(out)
+}
+
+// gatherByCause puts the problems that share a cause under the first of them: calls in a loop that all fail, and
+// the exceptions they throw, read as one problem.
+func gatherByCause(sorted []Recommendation) []Recommendation {
+	out := make([]Recommendation, 0, len(sorted))
+	first := map[string]int{} // cause → index in out
+	for _, r := range sorted {
+		if r.cause == "" {
+			out = append(out, r)
+			continue
+		}
+		if i, ok := first[r.cause]; ok {
+			out[i].Related = append(out[i].Related, r)
+			continue
+		}
+		first[r.cause] = len(out)
+		out = append(out, r)
+	}
 	return out
+}
+
+// ioCause names a statement as the cause of problems.
+func ioCause(kind, fingerprint string) string { return kind + " " + fingerprint }
+
+var urlInMessage = regexp.MustCompile("https?://[^\\s\"'`<>]+")
+
+// failedCallBehind finds the failing HTTP call an exception reports. HTTP clients (Guzzle and the AWS SDK on it,
+// Symfony's) name the URL in the message. Empty when the exception is about something else.
+func (f *findings) failedCallBehind(e ErrorGroup) string {
+	url := urlInMessage.FindString(e.Message)
+	if url == "" {
+		return ""
+	}
+	fingerprint := Fingerprint(protocol.KindHTTP, url)
+	for _, g := range f.io.Groups {
+		if g.Kind == "http" && g.Failed > 0 && g.Fingerprint == fingerprint {
+			return ioCause(g.Kind, g.Fingerprint)
+		}
+	}
+	return ""
 }
 
 // findings is what the rules share: the selected requests, summed once, and the recommendations found so far.
@@ -247,7 +294,7 @@ func (f *findings) ioLoops() {
 		}
 		f.add(Recommendation{ID: "loop-" + g.Kind + "-" + strconv.Itoa(loops), Severity: sev,
 			Title:  fmt.Sprintf("%s is run %d times in one request, from %s", loopWhat[g.Kind], g.MaxPerRequest, shortFrame(g.Origin)),
-			Detail: g.Fingerprint, Fix: loopFix[g.Kind], ImpactNs: f.perRequest(g.TotalNs)})
+			Detail: g.Fingerprint, Fix: loopFix[g.Kind], ImpactNs: f.perRequest(g.TotalNs), cause: ioCause(g.Kind, g.Fingerprint)})
 	}
 }
 
@@ -258,7 +305,8 @@ func (f *findings) failingCallsAndSlowQueries() {
 		}
 		if g.Kind == "sql" && g.MaxNs >= 100_000_000 {
 			f.add(Recommendation{ID: "slow-query", Severity: SeverityMedium, Title: "Slow query: " + fmtMs(g.MaxNs),
-				Detail: g.Fingerprint, Fix: "Run EXPLAIN on it: an index on the columns of the WHERE and JOIN clauses is the usual fix.", ImpactNs: g.MaxNs})
+				Detail: g.Fingerprint, Fix: "Run EXPLAIN on it: an index on the columns of the WHERE and JOIN clauses is the usual fix.", ImpactNs: g.MaxNs,
+				cause: ioCause(g.Kind, g.Fingerprint)})
 		}
 	}
 }
@@ -272,13 +320,13 @@ func (f *findings) failingCalls(g IOGroup) Recommendation {
 			Title:    fmt.Sprintf("None of the %d HTTP calls to %s finds its file", g.Count, g.Fingerprint),
 			Detail:   "Every answer is a 404. " + roundTrips,
 			Fix:      "Expected while a cache fills (thumbnails made when a browser first shows them). If it lasts, the files are never stored: check that they are written where they are looked for, and remember which ones exist instead of asking on every page.",
-			ImpactNs: f.perRequest(g.TotalNs)}
+			ImpactNs: f.perRequest(g.TotalNs), cause: ioCause(g.Kind, g.Fingerprint)}
 	}
 	return Recommendation{ID: "http-failing", Severity: SeverityHigh,
 		Title:    fmt.Sprintf("All %d HTTP calls to %s fail", g.Count, g.Fingerprint),
 		Detail:   "Answers: " + failedStatuses(g.failures) + ". " + roundTrips,
 		Fix:      "Check the service, the URLs and the credentials.",
-		ImpactNs: f.perRequest(g.TotalNs)}
+		ImpactNs: f.perRequest(g.TotalNs), cause: ioCause(g.Kind, g.Fingerprint)}
 }
 
 func (f *findings) fileAccess() {
@@ -354,7 +402,8 @@ func (f *findings) exceptionLoops() {
 			f.add(Recommendation{ID: "exception-loop", Severity: SeverityMedium,
 				Title:  fmt.Sprintf("%s thrown up to %d times in one request", g.Type, g.MaxPerRequest),
 				Detail: fmt.Sprintf("%s:%d, from %s. Creating an exception collects the call stack.", g.File, g.Line, g.Origin),
-				Fix:    "Check the condition before instead of catching the exception in a loop, or cache the answer."})
+				Fix:    "Check the condition before instead of catching the exception in a loop, or cache the answer.",
+				cause:  f.failedCallBehind(g)})
 		}
 	}
 }

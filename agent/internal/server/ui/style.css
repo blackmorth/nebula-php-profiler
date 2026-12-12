@@ -229,7 +229,8 @@ td.trend { padding-top: 2px; padding-bottom: 2px; }
 .advice > summary { cursor: pointer; font-weight: 600; color: #fbd38d; }
 .advice ol { list-style: none; margin: 8px 0 2px; padding: 0; display: grid; gap: 8px; }
 .advice li { display: grid; grid-template-columns: 64px 1fr; gap: 2px 10px; }
-.advice .sev { grid-row: span 3; align-self: start; text-align: center; border-radius: 4px; font-size: 11px; font-weight: 700; padding: 2px 0; text-transform: uppercase; }
+.advice li > * { grid-column: 2; }
+.advice .sev { grid-column: 1; grid-row: span 3; align-self: start; text-align: center; border-radius: 4px; font-size: 11px; font-weight: 700; padding: 2px 0; text-transform: uppercase; }
 .advice .sev.high { background: #4a1d1d; color: #fca5a5; }
 .advice .sev.medium { background: #4a3a14; color: #fcd34d; }
 .advice .sev.low { background: #1f2a3a; color: #93c5fd; }
@@ -237,6 +238,9 @@ td.trend { padding-top: 2px; padding-bottom: 2px; }
 .advice .detail { color: var(--muted, #8b95a5); font-size: 12px; word-break: break-word; }
 .advice .detail.code { font-family: var(--mono); }
 .advice .fix { font-size: 12px; }
+.advice .same-cause { font-size: 12px; }
+.advice .same-cause > summary { cursor: pointer; }
+.advice .same-cause > span { display: block; margin-left: 14px; }
 .advice .fix::before { content: "Fix: "; color: #6ee7a8; font-weight: 600; }
 
 /* Timeline */

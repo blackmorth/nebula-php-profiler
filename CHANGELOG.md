@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Recommendations: the problems that come from the same calls are one problem. A loop of HTTP calls, their
+  404s and the exceptions the HTTP client throws for them (matched by the URL in their message) were four
+  entries; the most serious now leads and the others are listed under it as "same cause", in the interface,
+  the `nebula` command, the pull request report and the API (`related`). A slow query run in a loop too.
 - Recommendations: HTTP calls that all answer 404 are no longer reported as a failing service. Storage clients
   (S3, Flysystem) ask whether a file exists that way: this is now a separate, medium recommendation that
   tells a cache being filled from files never stored. A service that does fail has its answers listed

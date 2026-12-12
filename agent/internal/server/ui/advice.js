@@ -7,6 +7,14 @@ let adviceKey = '';
 // Open until the user folds it; kept across visits.
 let adviceOpen = localStorage.getItem('nebula.advice') !== '0';
 
+// A problem that comes from the same calls as the one it is listed under. Its time is the same time: not shown.
+function sameCause(r) {
+  return el('details', { class: 'same-cause' },
+    el('summary', {}, 'Same cause: ', r.title),
+    el('span', { class: 'detail' }, r.detail),
+    el('span', { class: 'fix' }, r.fix));
+}
+
 export async function loadAdvice(suffix) {
   const box = $('#advice');
   if (state.view === 'endpoints' || state.view === 'compare') { box.hidden = true; return; }
@@ -23,7 +31,8 @@ export async function loadAdvice(suffix) {
       el('span', { class: 'sev ' + r.severity }, r.severity),
       el('span', { class: 'title' }, r.title, r.impact_ns ? ` (≈ ${fmtNs(r.impact_ns)} per request)` : ''),
       el('span', { class: 'detail' + (r.id.startsWith('loop') || r.id === 'slow-query' ? ' code' : '') }, r.detail),
-      el('span', { class: 'fix' }, r.fix)))));
+      el('span', { class: 'fix' }, r.fix),
+      ...(r.related ?? []).map(sameCause)))));
   details.open = adviceOpen;
   details.addEventListener('toggle', () => { adviceOpen = details.open; localStorage.setItem('nebula.advice', adviceOpen ? '1' : '0'); });
   box.replaceChildren(details);

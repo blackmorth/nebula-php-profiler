@@ -221,6 +221,9 @@ func printScenario(w io.Writer, steps []stepRun, runs int) {
 		fmt.Fprintf(w, "\n%d. %s %s\n", i+1, s.median.Summary.Method, s.median.Summary.URI)
 		for _, r := range s.median.Recommendations {
 			fmt.Fprintf(w, "  [%s] %s\n", r.Severity, r.Title)
+			for _, same := range r.Related {
+				fmt.Fprintf(w, "    same cause: %s\n", same.Title)
+			}
 		}
 		for _, r := range s.results {
 			mark := "ok  "

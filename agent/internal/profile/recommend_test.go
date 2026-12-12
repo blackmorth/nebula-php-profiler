@@ -79,6 +79,43 @@ func TestMissingFilesAreNotABrokenService(t *testing.T) {
 	}
 }
 
+func TestProblemsWithOneCauseAreOneRecommendation(t *testing.T) {
+	s := NewStore(10)
+	s.Apply(&protocol.RequestBegin{RequestID: 1, SAPI: "fpm-fcgi", Method: "GET", URI: "/", IntervalNs: 1_000_000})
+	var events []protocol.Event
+	for i := 0; i < 25; i++ {
+		events = append(events, protocol.Event{Kind: protocol.KindHTTP, DurationNs: 1_000_000, Status: 404, Label: "http://minio/cache/12.jpg"})
+	}
+	s.Apply(&protocol.Events{RequestID: 1, Entries: events})
+	thrown := func(line uint32, message string) protocol.ErrorSite {
+		return protocol.ErrorSite{Kind: protocol.ErrorKindException, File: "/app/a.php", Line: line, Count: 25, Message: message}
+	}
+	s.Apply(&protocol.Errors{RequestID: 1, Entries: []protocol.ErrorSite{
+		thrown(1, "GuzzleHttp\\Exception\\ClientException: Client error: `HEAD http://minio/cache/34.jpg?v=2` resulted in a `404 Not Found` response"),
+		thrown(2, "Aws\\S3\\Exception\\S3Exception: Error executing \"HeadObject\" on \"http://minio/cache/12.jpg\"; AWS HTTP error"),
+		thrown(3, "App\\NotHere: see http://other/cache/12.jpg"),
+		thrown(4, "App\\NoUrl: nothing to see"),
+	}})
+	s.Apply(&protocol.RequestEnd{RequestID: 1, WallNs: 100_000_000})
+
+	list := s.Recommendations(Selector{})
+	var titles []string
+	for _, r := range list {
+		titles = append(titles, r.Title)
+	}
+	if len(list) != 3 {
+		t.Fatalf("want the loop and the two unrelated exceptions, got %q", titles)
+	}
+	if list[0].ID != "loop-http-1" || len(list[0].Related) != 3 || list[0].Related[0].ID != "http-not-found" {
+		t.Errorf("the loop gathers the 404s and their two exceptions: %+v", list[0])
+	}
+	for _, r := range list[1:] {
+		if !strings.HasPrefix(r.Title, "App\\No") || len(r.Related) > 0 {
+			t.Errorf("an exception about something else stays apart: %+v", r)
+		}
+	}
+}
+
 func TestMemoryIsChargedToTheStackThatAllocated(t *testing.T) {
 	s := NewStore(10)
 	s.Apply(&protocol.RequestBegin{RequestID: 1, IntervalNs: 1_000_000})

@@ -85,6 +85,9 @@ func writeMarkdown(w io.Writer, title string, m measure, results []assert.Result
 	}
 	for _, r := range m.Recommendations {
 		fmt.Fprintf(w, "- %s: %s\n", r.Severity, cell(r.Title))
+		for _, same := range r.Related {
+			fmt.Fprintf(w, "  - same cause: %s\n", cell(same.Title))
+		}
 	}
 	if len(m.Recommendations) > 0 {
 		fmt.Fprintln(w)

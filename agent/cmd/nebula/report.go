@@ -81,6 +81,9 @@ func printReport(w io.Writer, m measure, results []assert.Result, runs int) {
 		fmt.Fprintln(w, "\nRecommendations:")
 		for _, r := range m.Recommendations {
 			fmt.Fprintf(w, "  [%s] %s\n         %s\n", r.Severity, r.Title, r.Fix)
+			for _, same := range r.Related {
+				fmt.Fprintf(w, "         same cause: %s\n", same.Title)
+			}
 		}
 	}
 	if len(results) > 0 {

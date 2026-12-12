@@ -14,10 +14,11 @@ func TestMarkdownReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := measure{
-		Metrics:         map[string]float64{"wall": 120e6, "cpu": 80e6, "memory": 4 << 20, "sql.count": 3, "sql.time": 20e6, "loops": 1},
-		Recommendations: []profile.Recommendation{{Severity: "warning", Title: "SELECT | 48 times <in a loop>"}},
-		HTTPStatus:      200,
-		Link:            "https://nebula.example.org/#flame&request=7",
+		Metrics: map[string]float64{"wall": 120e6, "cpu": 80e6, "memory": 4 << 20, "sql.count": 3, "sql.time": 20e6, "loops": 1},
+		Recommendations: []profile.Recommendation{{Severity: "warning", Title: "SELECT | 48 times <in a loop>",
+			Related: []profile.Recommendation{{Title: "Slow query"}}}},
+		HTTPStatus: 200,
+		Link:       "https://nebula.example.org/#flame&request=7",
 	}
 	var b strings.Builder
 	writeMarkdown(&b, "GET /cart", m, assert.Check(rules, "GET /cart", m.Metrics), 5, nil)
@@ -26,7 +27,7 @@ func TestMarkdownReport(t *testing.T) {
 		"| Budget | Measured | |\n|---|---|---|\n" +
 		"| `wall < 100ms` | 120.0 ms | **FAIL** |\n" +
 		"| `sql.count < 5` | 3 | ok |\n\n" +
-		"- warning: SELECT \\| 48 times &lt;in a loop&gt;\n\n" +
+		"- warning: SELECT \\| 48 times &lt;in a loop&gt;\n  - same cause: Slow query\n\n" +
 		"[Profile](https://nebula.example.org/#flame&request=7)\n\n"
 	if b.String() != want {
 		t.Errorf("got:\n%s\nwant:\n%s", b.String(), want)
