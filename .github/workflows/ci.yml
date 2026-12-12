@@ -73,15 +73,15 @@ jobs:
           go-version-file: agent/go.mod
       - run: make http-client-test
 
-  cache:
-    name: Redis, Memcached and AMQP commands
+  services:
+    name: Redis, Memcached, AMQP, PostgreSQL and MariaDB calls
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: agent/go.mod
-      - run: make cache-test
+      - run: make services-test
 
   github-action:
     name: GitHub Action (budgets report)
