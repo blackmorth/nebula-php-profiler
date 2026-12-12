@@ -33,3 +33,13 @@ try {
 } catch (\ValueError) {
     nebula_count('refused');
 }
+
+// Code run in a fiber: its stacks go through Fiber::start, then the fiber's own frame.
+function inFiber(): void
+{
+    $sum = 0;
+    for ($i = 0; $i < 3000000; $i++) {
+        $sum += $i % 7;
+    }
+}
+(new \Fiber(inFiber(...)))->start();

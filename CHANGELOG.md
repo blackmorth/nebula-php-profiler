@@ -14,6 +14,7 @@
 - Probe: `RedisCluster` commands are recorded like those of `Redis`. A new test runs the Redis, Memcached, AMQP,
   pgsql and mysqli watches, and PDO on PostgreSQL, against real servers, a Redis Cluster included
   (`make services-test`, and a CI job); none had run before.
+- Probe: the frame where a fiber starts reads `{fiber}` (`{main};Fiber::start;{fiber};…`), not `{unknown}`.
 - Probe: the executions of a prepared mysqli statement show its SQL, kept from `mysqli::prepare()` (or
   `mysqli_stmt::prepare()`), instead of "mysqli_stmt::execute" for all of them: the statements are grouped and
   their loops flagged like PDO's.

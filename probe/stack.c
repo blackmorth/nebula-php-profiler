@@ -87,6 +87,10 @@ size_t nebula_frame_name(zend_execute_data *ex, bool outermost, char *out, size_
         const char *file = basename_of(ZSTR_VAL(func->op_array.filename));
         return copy_name(out, cap, "include ", 8, file, strlen(file));
     }
+    /* The bottom frame of a fiber: PHP runs the fiber's callable from an internal function with no name. */
+    if (func->type == ZEND_INTERNAL_FUNCTION) {
+        return copy_name(out, cap, "{fiber}", 7, NULL, 0);
+    }
     return copy_name(out, cap, "{unknown}", 9, NULL, 0);
 }
 

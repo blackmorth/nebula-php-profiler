@@ -20,6 +20,7 @@ expect "the timeline has the samples in order" "$(api "/api/timeline/$id" | json
 expect "the application's counters add up" "$(api "/api/requests/$id" | json 'json_encode($d["metrics"])')" '{"emails.sent":3,"products":40,"refused":1}'
 expect "nebula_count() without a profile returns false" "$(php $ext -r 'var_dump(nebula_count("a"));')" "bool(false)"
 expect "a bad counter name fails without a profile too" "$(php $ext -r 'try { nebula_count(str_repeat("n", 101)); echo "no error"; } catch (ValueError) { echo "refused"; }')" refused
+expect "a fiber's stacks go through Fiber::start and the fiber" "$(api /api/collapsed | grep -c 'Fiber::start;{fiber};App\\inFiber' || true)" 1
 expect "the sleeps are recommended away" "$(api /api/recommendations | json 'in_array("sleep", array_column($d, "id")) ? "yes" : "no"')" yes
 
 # Errors are recorded before the application's handler, one row per place; exceptions when thrown, caught or not.
