@@ -363,7 +363,7 @@ permissions:
   pull-requests: write          # for the comment
 steps:
   # … start the application with the probe, and nebula-agent
-  - uses: blackmorth/nebula-php-profiler/integrations/github-action@v1.9.0
+  - uses: blackmorth/nebula-php-profiler/integrations/github-action@v1.9.1
     with:
       urls: |
         http://127.0.0.1:8080/

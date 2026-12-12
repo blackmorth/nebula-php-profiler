@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.1
 
 - pprof export: the duration adds up the requests' wall times, so `go tool pprof` shows the sampled share
   (95%) instead of a share of the days between the first and the last request.
