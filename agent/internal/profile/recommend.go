@@ -254,17 +254,31 @@ func (f *findings) ioLoops() {
 func (f *findings) failingCallsAndSlowQueries() {
 	for _, g := range f.io.Groups {
 		if g.Kind == "http" && g.Count >= 2 && g.Failed == g.Count {
-			f.add(Recommendation{ID: "http-failing", Severity: SeverityHigh,
-				Title:    fmt.Sprintf("All %d HTTP calls to %s fail", g.Count, g.Fingerprint),
-				Detail:   "Answers: " + failedStatuses(f.io.Events, g.Fingerprint) + ". Each one still costs a round trip (" + fmtMs(f.perRequest(g.TotalNs)) + " per request).",
-				Fix:      "Check the service and the URLs. A 404 on every call of a cache (thumbnails, generated files) means the files are never stored, so they are looked for and made again on every page.",
-				ImpactNs: f.perRequest(g.TotalNs)})
+			f.add(f.failingCalls(g))
 		}
 		if g.Kind == "sql" && g.MaxNs >= 100_000_000 {
 			f.add(Recommendation{ID: "slow-query", Severity: SeverityMedium, Title: "Slow query: " + fmtMs(g.MaxNs),
 				Detail: g.Fingerprint, Fix: "Run EXPLAIN on it: an index on the columns of the WHERE and JOIN clauses is the usual fix.", ImpactNs: g.MaxNs})
 		}
 	}
+}
+
+// failingCalls: an HTTP service none of whose calls succeeded. Only 404s is another matter than a broken service:
+// storage clients (S3, Flysystem) ask whether a file exists that way, and a missing file is a valid answer.
+func (f *findings) failingCalls(g IOGroup) Recommendation {
+	roundTrips := "Each one still costs a round trip (" + fmtMs(f.perRequest(g.TotalNs)) + " per request)."
+	if g.failures[404] == g.Count {
+		return Recommendation{ID: "http-not-found", Severity: SeverityMedium,
+			Title:    fmt.Sprintf("None of the %d HTTP calls to %s finds its file", g.Count, g.Fingerprint),
+			Detail:   "Every answer is a 404. " + roundTrips,
+			Fix:      "Expected while a cache fills (thumbnails made when a browser first shows them). If it lasts, the files are never stored: check that they are written where they are looked for, and remember which ones exist instead of asking on every page.",
+			ImpactNs: f.perRequest(g.TotalNs)}
+	}
+	return Recommendation{ID: "http-failing", Severity: SeverityHigh,
+		Title:    fmt.Sprintf("All %d HTTP calls to %s fail", g.Count, g.Fingerprint),
+		Detail:   "Answers: " + failedStatuses(g.failures) + ". " + roundTrips,
+		Fix:      "Check the service, the URLs and the credentials.",
+		ImpactNs: f.perRequest(g.TotalNs)}
 }
 
 func (f *findings) fileAccess() {
@@ -443,28 +457,26 @@ func severityFor(share, high float64) Severity {
 	return SeverityMedium
 }
 
-func failedStatuses(events []IOEvent, fingerprint string) string {
-	counts := map[string]int{}
-	var order []string
-	for _, e := range events {
-		if e.Fingerprint != fingerprint {
-			continue
+// failedStatuses lists the answers of a group's failed calls, the most common first.
+func failedStatuses(failures map[uint16]int) string {
+	statuses := make([]uint16, 0, len(failures))
+	for status := range failures {
+		statuses = append(statuses, status)
+	}
+	sort.Slice(statuses, func(i, j int) bool {
+		a, b := statuses[i], statuses[j]
+		if failures[a] != failures[b] {
+			return failures[a] > failures[b]
 		}
-		label := strconv.Itoa(int(e.Status))
-		if e.Status == 1 {
+		return a < b
+	})
+	parts := make([]string, len(statuses))
+	for i, status := range statuses {
+		label := strconv.Itoa(int(status))
+		if status == 1 {
 			label = "no response"
 		}
-		if counts[label] == 0 {
-			order = append(order, label)
-		}
-		counts[label]++
-	}
-	if len(order) == 0 {
-		return "errors"
-	}
-	parts := make([]string, len(order))
-	for i, l := range order {
-		parts[i] = fmt.Sprintf("%s × %d", l, counts[l])
+		parts[i] = fmt.Sprintf("%s × %d", label, failures[status])
 	}
 	return strings.Join(parts, ", ")
 }

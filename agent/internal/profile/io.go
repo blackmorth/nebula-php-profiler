@@ -33,7 +33,9 @@ type IOGroup struct {
 	TotalNs     uint64 `json:"total_ns"`
 	MaxNs       uint64 `json:"max_ns"`
 	Failed      int    `json:"failed"`
-	Requests    int    `json:"requests"` // requests that ran it
+	// failures counts the failed events by status (see failed).
+	failures map[uint16]int
+	Requests int `json:"requests"` // requests that ran it
 	// MaxPerRequest is the most runs in a single request; with Origin it tells a loop from a common query.
 	MaxPerRequest int    `json:"max_per_request"`
 	Origin        string `json:"origin"` // the application code that ran it most
@@ -121,6 +123,10 @@ func (s *Store) IO(sel Selector) IOReport {
 			g.MaxNs = max(g.MaxNs, e.DurationNs)
 			if failed(e) {
 				g.Failed++
+				if g.failures == nil {
+					g.failures = map[uint16]int{}
+				}
+				g.failures[e.Status]++
 			}
 			if g.request != stamp {
 				g.request, g.inRequest = stamp, 0

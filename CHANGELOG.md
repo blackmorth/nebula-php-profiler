@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Recommendations: HTTP calls that all answer 404 are no longer reported as a failing service. Storage clients
+  (S3, Flysystem) ask whether a file exists that way: this is now a separate, medium recommendation that
+  tells a cache being filled from files never stored. A service that does fail has its answers listed
+  ("503 × 4, no response × 2") with several requests selected too, where it only said "errors".
+
 ## 1.9.1
 
 - pprof export: the duration adds up the requests' wall times, so `go tool pprof` shows the sampled share

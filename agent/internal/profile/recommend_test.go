@@ -29,7 +29,7 @@ func TestRecommendations(t *testing.T) {
 	for _, r := range s.Recommendations(Selector{}) {
 		got[r.ID] = r
 	}
-	for _, id := range []string{"opcache-off", "xdebug", "composer-autoload", "symfony-debug", "loop-sql-1", "http-failing"} {
+	for _, id := range []string{"opcache-off", "xdebug", "composer-autoload", "symfony-debug", "loop-sql-1", "http-not-found"} {
 		if _, ok := got[id]; !ok {
 			t.Errorf("missing recommendation %s; got %v", id, got)
 		}
@@ -37,11 +37,45 @@ func TestRecommendations(t *testing.T) {
 	if r := got["loop-sql-1"]; r.Severity != "high" || !strings.Contains(r.Title, "25 times") || !strings.Contains(r.Title, "Controller::index") {
 		t.Errorf("loop: %+v", r)
 	}
-	if r := got["http-failing"]; !strings.Contains(r.Detail, "404 × 3") {
-		t.Errorf("failing HTTP: %+v", r)
-	}
 	if list := s.Recommendations(Selector{}); list[0].Severity != "high" {
 		t.Errorf("the most serious come first: %+v", list[0])
+	}
+}
+
+func TestMissingFilesAreNotABrokenService(t *testing.T) {
+	// Two requests: the answers must be named across a selection too, not only for a single request.
+	recommend := func(statuses ...uint16) map[string]Recommendation {
+		s := NewStore(10)
+		for id := uint64(1); id <= 2; id++ {
+			s.Apply(&protocol.RequestBegin{RequestID: id, SAPI: "fpm-fcgi", Method: "GET", URI: "/", IntervalNs: 1_000_000})
+			var events []protocol.Event
+			for _, status := range statuses {
+				events = append(events, protocol.Event{Kind: protocol.KindHTTP, DurationNs: 1_000_000, Status: status, Label: "http://minio/cache/a.jpg"})
+			}
+			s.Apply(&protocol.Events{RequestID: id, Entries: events})
+			s.Apply(&protocol.RequestEnd{RequestID: id, WallNs: 100_000_000})
+		}
+		got := map[string]Recommendation{}
+		for _, r := range s.Recommendations(Selector{}) {
+			got[r.ID] = r
+		}
+		return got
+	}
+
+	missing := recommend(404, 404)
+	if r := missing["http-not-found"]; r.Severity != SeverityMedium || !strings.Contains(r.Title, "None of the 4 HTTP calls") {
+		t.Errorf("only 404s: %+v", r)
+	}
+	if r, ok := missing["http-failing"]; ok {
+		t.Errorf("only 404s is not a broken service: %+v", r)
+	}
+
+	broken := recommend(404, 503, 503, 1)
+	if r := broken["http-failing"]; r.Severity != SeverityHigh || !strings.Contains(r.Detail, "503 × 4, no response × 2, 404 × 2") {
+		t.Errorf("a broken service: %+v", r)
+	}
+	if r := recommend(404, 200); len(r["http-failing"].ID)+len(r["http-not-found"].ID) > 0 {
+		t.Errorf("a file found: no recommendation, got %+v", r)
 	}
 }
 
