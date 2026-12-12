@@ -1,0 +1,31 @@
+#!/bin/sh
+# Runs inside a php:<version>-cli container next to a Redis server: builds phpredis and the probe, then checks
+# that Redis commands are recorded as cache events, named by command and key.
+set -eu
+# Without igbinary, lzf or zstd: no library to install, the extension alone.
+printf '\n\n\n\n\n\n' | pecl install redis >/tmp/pecl.log 2>&1 || { tail -20 /tmp/pecl.log; exit 1; }
+cp -r /src/probe /tmp/probe && cd /tmp/probe
+phpize >/dev/null && ./configure --enable-nebula >/dev/null && make -j"$(nproc)" >/dev/null 2>&1
+cd /
+php_nebula="php -d extension=redis -d extension=/tmp/probe/modules/nebula.so -d nebula.socket_path=/tmp/nebula.sock"
+
+/agent -socket /tmp/nebula.sock -listen 127.0.0.1:8082 >/dev/null 2>&1 &
+agent=$!
+trap 'kill $agent' EXIT
+sleep 0.5
+
+fail=0
+expect() { if [ "$2" = "$3" ]; then echo "  ok   $1"; else echo "  FAIL $1 (got $2, want $3)"; fail=1; fi; }
+NEBULA_PROFILE=1 $php_nebula /src/tests/integration/cache/redis.php
+sleep 0.3
+io=$(php -r 'echo file_get_contents("http://127.0.0.1:8082/api/io");')
+group() { printf '%s' "$io" | php -r '
+    $io = json_decode(stream_get_contents(STDIN), true);
+    foreach ($io["groups"] as $g) { if ($g["fingerprint"] === $argv[1]) { echo $g[$argv[2]] === true ? "true" : $g[$argv[2]]; } }' "$1" "$2"; }
+expect "a Redis command is a cache event named by command and key" "$(group 'SET session:?' count)" 1
+expect "the same command on other keys is one group, its loop flagged" "$(group 'GET product:?' count) $(group 'GET product:?' repeated)" "6 true"
+expect "the loop is charged to the application code" "$(group 'GET product:?' origin)" 'App\Catalog::prices'
+expect "other commands are recorded too" "$(group 'HSET cart:?' count) $(group 'DEL session:?' count)" "1 1"
+total=$(printf '%s' "$io" | php -r '$t = array_column(json_decode(stream_get_contents(STDIN), true)["totals"], "count", "kind"); echo $t["cache"] ?? 0;')
+expect "every command is counted" "$total" 9
+exit $fail

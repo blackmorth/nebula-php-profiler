@@ -73,6 +73,16 @@ jobs:
           go-version-file: agent/go.mod
       - run: make http-client-test
 
+  cache:
+    name: Redis commands through phpredis
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: agent/go.mod
+      - run: make cache-test
+
   github-action:
     name: GitHub Action (budgets report)
     runs-on: ubuntu-24.04
