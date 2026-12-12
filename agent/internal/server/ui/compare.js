@@ -10,13 +10,27 @@ let lastCompare = [];
 let diff = null;
 let diffBoxes = [];
 
+// The baseline the user picked; until then, one chosen for the selection, which follows it.
+let pickedBaseline = '';
+
+export function pickBaseline(id) { pickedBaseline = id; }
+
+// defaultBaseline: the oldest other request of the endpoint looked at, so that like is compared with like; another
+// endpoint's only when it has no other request.
+function defaultBaseline(done) {
+  const selected = state.scope.kind === 'request' ? done.find((r) => r.id === state.scope.id) : null;
+  const endpoint = selected ? selected.endpoint : state.endpoint;
+  const others = done.filter((r) => r !== selected);
+  const same = endpoint ? others.filter((r) => r.endpoint === endpoint) : [];
+  const pool = same.length ? same : others;
+  return pool.length ? pool[pool.length - 1].id : '';
+}
+
 export async function renderCompare() {
   const select = $('#baseline');
-  const current = select.value;
   const done = state.requests.filter((r) => r.done);
   select.replaceChildren(...done.map((r) => el('option', { value: r.id }, `${new Date(r.start).toLocaleTimeString()} ${r.method} ${r.uri} (${fmtNs(r.wall_ns)})`)));
-  if (done.some((r) => r.id === current)) select.value = current;
-  else if (done.length > 1) select.value = done[done.length - 1].id;
+  select.value = done.some((r) => r.id === pickedBaseline) ? pickedBaseline : defaultBaseline(done);
   if (!select.value) {
     $('#cmp-table tbody').replaceChildren(el('tr', {}, el('td', { colspan: 7, class: 'empty' }, 'Profile at least two requests to compare them.')));
     diff = null;

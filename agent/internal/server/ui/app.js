@@ -9,7 +9,7 @@ import { bindBookmarklet } from './bookmarklet.js';
 import { drawFlame, flameHit, setGroup, showTooltip } from './flame.js';
 import { expandHotPath, renderTree } from './tree.js';
 import { bindSort, lastEndpoints, lastFunctions, renderEndpoints, renderFunctions } from './tables.js';
-import { drawCompare, drawDiffFlame, renderCompare, showDiffTooltip } from './compare.js';
+import { drawCompare, drawDiffFlame, pickBaseline, renderCompare, showDiffTooltip } from './compare.js';
 import { bindGraph, drawGraph, graph } from './graph.js';
 import { lastIO, renderIO } from './io.js';
 import { lastErrors, renderErrors } from './errors.js';
@@ -77,7 +77,7 @@ function init() {
   bindSort('trend-table', () => renderTrends(lastTrends));
   $('#trend-days').addEventListener('change', () => loadTrends().catch(showError));
   bindSort('cmp-table', drawCompare);
-  $('#baseline').addEventListener('change', () => renderCompare().catch(showError));
+  $('#baseline').addEventListener('change', (e) => { pickBaseline(e.target.value); renderCompare().catch(showError); });
 
   window.addEventListener('hashchange', applyHash);
   if (location.hash) applyHash();

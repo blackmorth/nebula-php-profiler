@@ -23,6 +23,8 @@
 - I/O: file paths are cut at their start, so that the end, which names the file, stays visible; the code that
   ran a statement no longer takes the width of the statement.
 - Errors: the message wraps on up to three lines instead of being cut on one, and the file is cut at its start.
+- Compare: the default baseline is the oldest other request of the endpoint looked at, not the oldest request of
+  any endpoint; once picked, a baseline stays.
 - Interface: the request summary is no longer cut short around 1100 px, and the request list no longer spills over
   the content under 900 px.
 - The demo shop shows every kind of problem: an N+1 query, a slow helper, six calls to a profiled stock
