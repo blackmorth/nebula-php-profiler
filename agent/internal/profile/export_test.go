@@ -80,8 +80,8 @@ func TestPprofMergesTheRequests(t *testing.T) {
 	if got, want := strings.Join(p.samples, " "), "{main};App\\A::run;PDOStatement::execute=[1000000 100 1 0] {main};App\\A::run=[6000000 1000 3 0]"; got != want {
 		t.Errorf("samples:\n got %s\nwant %s", got, want)
 	}
-	if p.duration < 3*ms {
-		t.Errorf("duration %d: the span of the requests, at least their longest", p.duration)
+	if p.duration != 7*ms {
+		t.Errorf("duration %d: want the requests' wall times added up, 7 ms", p.duration)
 	}
 	if p.period != ms || p.defaultType != "wall" {
 		t.Errorf("period %d, default type %q: want 1 ms and wall", p.period, p.defaultType)

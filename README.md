@@ -618,6 +618,7 @@ make probe-memcheck  # a profiled script under Valgrind: memory errors and leaks
 make integration   # builds the extension (no warning allowed, GCC's analyzer on) and profiles real scripts
                    # on PHP 8.2-8.5, CLI and FPM (Docker)
 make integration-frankenphp   # the same with FrankenPHP 8.3-8.5, classic and worker mode
+make services-test  # the watched clients (Redis, Memcached, AMQP, PostgreSQL, MariaDB) against real servers
 make browser-test  # the browser extension in Chromium against PHP 8.5 (needs Node and Playwright)
 make bench         # overhead table above
 make probes agent  # release artefacts in dist/

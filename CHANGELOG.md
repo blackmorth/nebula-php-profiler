@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- pprof export: the duration adds up the requests' wall times, so `go tool pprof` shows the sampled share
+  (95%) instead of a share of the days between the first and the last request.
 - Probe: queries through a PDO driver subclass were not recorded. On PHP 8.4+, `PDO::connect()` (and Doctrine
   DBAL with it) returns `Pdo\Pgsql`, `Pdo\Mysql` or `Pdo\Sqlite`, whose `query()` and `exec()` are copies made
   before the probe wrapped PDO's: they are now wrapped too. Found on a Symfony application whose queries without
