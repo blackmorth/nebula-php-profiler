@@ -4,15 +4,20 @@
 set -eu
 # Without igbinary, lzf or zstd: no library to install, the extension alone.
 # PECL sometimes answers that it has no release: three tries.
-for try in 1 2 3; do
-    printf '\n\n\n\n\n\n' | pecl install redis >/tmp/pecl.log 2>&1 && break
-    [ "$try" = 3 ] && { tail -20 /tmp/pecl.log; exit 1; }
-    sleep 5
-done
+pecl_install() {
+    for try in 1 2 3; do
+        printf '\n\n\n\n\n\n\n\n\n\n\n\n' | pecl install "$1" >/tmp/pecl.log 2>&1 && return
+        [ "$try" = 3 ] && { tail -20 /tmp/pecl.log; exit 1; }
+        sleep 5
+    done
+}
+pecl_install redis
+apt-get update >/dev/null && apt-get install -y --no-install-recommends libmemcached-dev zlib1g-dev >/dev/null 2>&1
+pecl_install memcached
 cp -r /src/probe /tmp/probe && cd /tmp/probe
 phpize >/dev/null && ./configure --enable-nebula >/dev/null && make -j"$(nproc)" >/dev/null 2>&1
 cd /
-php_nebula="php -d extension=redis -d extension=/tmp/probe/modules/nebula.so -d nebula.socket_path=/tmp/nebula.sock"
+php_nebula="php -d extension=redis -d extension=memcached -d extension=/tmp/probe/modules/nebula.so -d nebula.socket_path=/tmp/nebula.sock"
 
 /agent -socket /tmp/nebula.sock -listen 127.0.0.1:8082 >/dev/null 2>&1 &
 agent=$!
@@ -39,4 +44,10 @@ NEBULA_PROFILE=1 $php_nebula /src/tests/integration/cache/redis-cluster.php
 sleep 0.3
 io=$(php -r 'echo file_get_contents("http://127.0.0.1:8082/api/io");')
 expect "RedisCluster commands are recorded the same way" "$(group 'SET order:?' count) $(group 'GET order:?' count)" "1 1"
+
+php -r 'file_get_contents("http://127.0.0.1:8082/api/reset", false, stream_context_create(["http" => ["method" => "POST", "header" => "X-Nebula-Action: reset"]]));'
+NEBULA_PROFILE=1 $php_nebula /src/tests/integration/cache/memcached.php
+sleep 0.3
+io=$(php -r 'echo file_get_contents("http://127.0.0.1:8082/api/io");')
+expect "Memcached commands are recorded, the loop flagged" "$(group 'SET basket:?' count) $(group 'GET price:?' count) $(group 'GET price:?' repeated)" "1 5 true"
 exit $fail

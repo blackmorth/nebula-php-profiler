@@ -1,6 +1,6 @@
 #!/bin/sh
-# Redis commands through phpredis, against a real Redis server: tests/integration/cache/run.sh [8.5]
-# The 86 Redis watches of the probe are tested nowhere else: the PHP images have no phpredis.
+# Redis and Memcached commands, against real servers: tests/integration/cache/run.sh [8.5]
+# The cache watches of the probe are tested nowhere else: the PHP images have neither phpredis nor memcached.
 set -eu
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 version=${1:-8.5}
@@ -11,13 +11,15 @@ name=nebula-cache-redis-$$
 docker run -d --rm --name "$name" redis:7-alpine >/dev/null
 # A cluster of one node that holds every slot: enough for RedisCluster.
 docker run -d --rm --name "$name-cluster" redis:7-alpine redis-server --cluster-enabled yes >/dev/null
-trap 'docker rm -f "$name" "$name-cluster" >/dev/null 2>&1' EXIT
+docker run -d --rm --name "$name-memcached" memcached:1-alpine >/dev/null
+trap 'docker rm -f "$name" "$name-cluster" "$name-memcached" >/dev/null 2>&1' EXIT
 address() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$1"; }
 sleep 1
 # A node alone does not know its address, and would tell clients to reach its slots at "".
 docker exec "$name-cluster" redis-cli config set cluster-announce-ip "$(address "$name-cluster")" >/dev/null
 docker exec "$name-cluster" redis-cli cluster addslotsrange 0 16383 >/dev/null
 until docker exec "$name-cluster" redis-cli cluster info | grep -q 'cluster_state:ok'; do sleep 0.2; done
-echo "== Redis, PHP $version"
+echo "== Redis and Memcached, PHP $version"
 docker run --rm -e REDIS_HOST="$(address "$name")" -e REDIS_CLUSTER="$(address "$name-cluster"):6379" \
+    -e MEMCACHED_HOST="$(address "$name-memcached")" \
     -v "$root:/src:ro" -v "$agent:/agent:ro" "php:$version-cli" sh /src/tests/integration/cache/check.sh

@@ -14,7 +14,7 @@ help:
 	@echo "make integration   end-to-end tests against PHP $(PHPS) (Docker)"
 	@echo "make integration-frankenphp  end-to-end tests with FrankenPHP, classic and worker mode (Docker)"
 	@echo "make http-client-test  profiles of called services through Guzzle and Symfony HttpClient (Docker)"
-	@echo "make cache-test    Redis commands through phpredis, against a Redis server (Docker)"
+	@echo "make cache-test    Redis and Memcached commands, against real servers (Docker)"
 	@echo "make browser-test  the browser extension in Chromium against PHP 8.5 (Docker, Node, Playwright)"
 	@echo "make bench         overhead of the probe on PHP $(PHP) (Docker)"
 	@echo "make agent         agent binaries for linux amd64 and arm64 in dist/agent"
