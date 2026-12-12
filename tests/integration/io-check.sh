@@ -22,6 +22,7 @@ group() { printf '%s' "$io" | php -r '
 expect "the query of the loop is one group" "$(group 'SELECT name FROM author WHERE id = ?' count)" 8
 expect "the loop is flagged" "$(group 'SELECT name FROM author WHERE id = ?' repeated)" true
 expect "the loop is charged to the application code" "$(group 'SELECT name FROM author WHERE id = ?' origin)" 'App\PostController::list'
+expect "a query through a PDO driver subclass (PDO::connect) is recorded" "$(group 'SELECT ? AS from_driver_subclass' count)" 1
 expect "a failed query is counted as failed" "$(group 'SELECT * FROM missing_table' failed)" 1
 expect "file_get_contents and curl_multi transfers are grouped by URL pattern" "$(group 'http://127.0.0.1:8099/*' count)" 4
 expect "HTTP errors are counted as failed" "$(group 'http://127.0.0.1:8099/*' failed)" 2

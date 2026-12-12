@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Probe: queries through a PDO driver subclass were not recorded. On PHP 8.4+, `PDO::connect()` (and Doctrine
+  DBAL with it) returns `Pdo\Pgsql`, `Pdo\Mysql` or `Pdo\Sqlite`, whose `query()` and `exec()` are copies made
+  before the probe wrapped PDO's: they are now wrapped too. Found on a Symfony application whose queries without
+  parameters were missing from the I/O view.
 - A request that frees its memory before the end is still flagged when it grew by 32 MB or more at some point
   (the highest memory sampled, `high_memory`, not the memory at the end).
 - Pull request reports: a function or a metric missing from the base reads "new", a change that rounds to 0%

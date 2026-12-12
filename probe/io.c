@@ -342,6 +342,43 @@ static zif_handler original_handlers[NEBULA_WATCH_COUNT];
 static zend_internal_function *wrapped_functions[NEBULA_WATCH_COUNT];
 static zend_result (*next_post_startup)(void);
 
+/*
+ * An internal subclass gets its own copy of each inherited method when its extension starts, before the
+ * handlers are replaced: Pdo\Pgsql, Pdo\Sqlite (PHP 8.4+, what PDO::connect() returns) would keep calling the
+ * original PDO::query. Those copies are wrapped too. A few PDO drivers times two methods: 64 is plenty, and a
+ * copy past it is left unwrapped rather than overflowing.
+ */
+#define NEBULA_MAX_INHERITED 64
+static struct {
+    zend_internal_function *fn;
+    size_t                  watch;
+} inherited[NEBULA_MAX_INHERITED];
+static size_t inherited_count;
+
+static ZEND_NAMED_FUNCTION(wrapped_handler);
+
+static void wrap_inherited(const zend_internal_function *fn, size_t watch)
+{
+    zend_class_entry *ce;
+    ZEND_HASH_FOREACH_PTR(CG(class_table), ce) {
+        if (ce == fn->scope || ce->type != ZEND_INTERNAL_CLASS || !instanceof_function(ce, fn->scope)) {
+            continue;
+        }
+        zend_string *key = zend_string_tolower(fn->function_name);
+        zend_function *copy = zend_hash_find_ptr(&ce->function_table, key);
+        zend_string_release(key);
+        /* A method the subclass defines itself has another handler: it is not the watched function. */
+        if (!copy || copy->type != ZEND_INTERNAL_FUNCTION || copy->internal_function.handler != original_handlers[watch] ||
+            inherited_count == NEBULA_MAX_INHERITED) {
+            continue;
+        }
+        copy->internal_function.handler = wrapped_handler;
+        inherited[inherited_count].fn = &copy->internal_function;
+        inherited[inherited_count].watch = watch;
+        inherited_count++;
+    } ZEND_HASH_FOREACH_END();
+}
+
 static ZEND_NAMED_FUNCTION(wrapped_handler)
 {
     /* Only watched functions get this handler, so the lookup always succeeds. */
@@ -367,6 +404,9 @@ static zend_result wrap_functions(void)
             wrapped_functions[i] = fn;
             fn->handler = wrapped_handler;
             nebula_watch_index_add(fn, i);
+            if (fn->scope) {
+                wrap_inherited(fn, i);
+            }
         }
     }
     return next_post_startup ? next_post_startup() : SUCCESS;
@@ -391,6 +431,12 @@ void nebula_io_mshutdown(void)
         }
         wrapped_functions[i] = NULL;
     }
+    for (size_t i = 0; i < inherited_count; i++) {
+        if (inherited[i].fn->handler == wrapped_handler) {
+            inherited[i].fn->handler = original_handlers[inherited[i].watch];
+        }
+    }
+    inherited_count = 0;
 }
 
 void nebula_io_request_start(void)

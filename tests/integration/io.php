@@ -49,3 +49,10 @@ for ($i = 1; $i <= 8; $i++) {
     $db->exec("INSERT INTO author VALUES ($i, 'author $i'); INSERT INTO post VALUES ($i, $i)");
 }
 (new PostController())->list($db);
+
+// PHP 8.4+: PDO::connect() returns a driver subclass, whose inherited methods are copies of PDO's.
+if (class_exists(\Pdo\Sqlite::class)) {
+    \PDO::connect('sqlite::memory:')->query('SELECT 1 AS from_driver_subclass');
+} else {
+    $db->query('SELECT 1 AS from_driver_subclass');
+}
