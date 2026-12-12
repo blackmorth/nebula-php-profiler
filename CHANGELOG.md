@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.2
 
 - Recommendations: the problems that come from the same calls are one problem. A loop of HTTP calls, their
   404s and the exceptions the HTTP client throws for them (matched by the URL in their message) were four
