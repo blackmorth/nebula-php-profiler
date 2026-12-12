@@ -86,3 +86,11 @@ func TestNoSamplesUnderAnUnsafeJITIsExplained(t *testing.T) {
 	}
 	t.Error("a profile without samples under the function JIT must say why")
 }
+
+func TestTinySharesAreNotZero(t *testing.T) {
+	for v, want := range map[float64]string{0: "0%", 0.0004: "under 1%", 0.006: "1%", 0.25: "25%"} {
+		if got := pct(v); got != want {
+			t.Errorf("pct(%v) = %q, want %q", v, got, want)
+		}
+	}
+}

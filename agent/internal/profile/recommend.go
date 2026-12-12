@@ -132,7 +132,13 @@ func (f *findings) costs(ns uint64) string {
 	return pct(f.share(ns)) + " of the time (" + fmtMs(f.perRequest(ns)) + " per request)"
 }
 
-func pct(v float64) string { return strconv.FormatFloat(100*v, 'f', 0, 64) + "%" }
+// pct writes a share as a whole percentage; a share that rounds to 0 but is there reads "under 1%".
+func pct(v float64) string {
+	if v > 0 && v < 0.005 {
+		return "under 1%"
+	}
+	return strconv.FormatFloat(100*v, 'f', 0, 64) + "%"
+}
 
 func (f *findings) phpSettings() {
 	facts := f.facts
