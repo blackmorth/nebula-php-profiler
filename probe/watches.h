@@ -20,6 +20,7 @@ enum label_source {
     LABEL_CURL_HANDLE,    /* curl_getinfo() of the handle in the first argument, once the call is over */
     LABEL_COMMAND,        /* the method in capitals, then argument `arg` when it is a string: "GET user:42" */
     LABEL_CALL,           /* the function and its first argument: "usleep(15000)" */
+    LABEL_STATEMENT,      /* the SQL its mysqli statement was prepared with (see ROLE_PREPARE) */
 };
 
 /* What observing the function means. */
@@ -27,6 +28,7 @@ enum watch_role {
     ROLE_CALL,            /* one event per call, lasting the call */
     ROLE_TRANSFER_START,  /* curl_multi_add_handle: a transfer begins, its event ends when the handle is removed */
     ROLE_TRANSFER_END,    /* curl_multi_remove_handle */
+    ROLE_PREPARE,         /* mysqli prepare: no event, the statement's SQL kept for its executions */
 };
 
 typedef struct {
@@ -39,7 +41,7 @@ typedef struct {
     uint32_t          arg;
 } watch;
 
-#define NEBULA_WATCH_COUNT 227
+#define NEBULA_WATCH_COUNT 231
 extern const watch nebula_watches[NEBULA_WATCH_COUNT];
 
 /* Longest text kept for an event: a statement or URL past this is cut. */
@@ -58,7 +60,7 @@ bool nebula_is_http_url(const zend_string *s);
 
 /*
  * The watch of a wrapped function, found on each of its calls, profiled or not: by the addresses of its name
- * and class in an open-addressing table built once, rather than by comparing names with the 227 watches. The
+ * and class in an open-addressing table built once, rather than by comparing names with the 231 watches. The
  * copy of a method in a PHP subclass keeps the interned name and the internal class of the original.
  */
 #define NEBULA_WATCH_INDEX_SIZE 512 /* a power of two, over twice NEBULA_WATCH_COUNT */

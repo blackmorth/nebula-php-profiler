@@ -14,6 +14,9 @@
 - Probe: `RedisCluster` commands are recorded like those of `Redis`. A new test runs the Redis, Memcached, AMQP,
   pgsql and mysqli watches, and PDO on PostgreSQL, against real servers, a Redis Cluster included
   (`make services-test`, and a CI job); none had run before.
+- Probe: the executions of a prepared mysqli statement show its SQL, kept from `mysqli::prepare()` (or
+  `mysqli_stmt::prepare()`), instead of "mysqli_stmt::execute" for all of them: the statements are grouped and
+  their loops flagged like PDO's.
 - Probe: `mysqli::execute_query()` and `mysqli_execute_query()` (PHP 8.2+) are recorded like `mysqli::query()`.
 - Recommendations checked on a real Symfony application (an ERP, FrankenPHP in worker mode):
   - a new one names a Doctrine query parameter given without its type (a `DateTimeImmutable`) that Doctrine takes

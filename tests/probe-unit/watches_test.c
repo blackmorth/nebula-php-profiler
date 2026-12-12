@@ -65,7 +65,9 @@ static void test_table_is_consistent(void)
               "%s: display name %s names another function", w->name, w->display);
         CHECK(w->kind >= IO_SQL && w->kind <= IO_SLEEP, "%s: unknown kind %d", w->name, w->kind);
         CHECK(w->label != LABEL_CURL_HANDLE || w->kind == IO_HTTP, "%s: a curl handle makes HTTP events", w->name);
-        CHECK(w->role == ROLE_CALL || w->kind == IO_HTTP, "%s: only curl transfers span calls", w->name);
+        CHECK(w->role == ROLE_CALL || w->kind == IO_HTTP || (w->role == ROLE_PREPARE && w->kind == IO_SQL),
+              "%s: only curl transfers span calls, and only SQL is prepared", w->name);
+        CHECK(w->role != ROLE_PREPARE || w->label == LABEL_ARG, "%s: a prepare keeps the SQL of an argument", w->name);
         for (size_t j = 0; j < i; j++) {
             const watch *o = &nebula_watches[j];
             bool same_scope = (w->scope == NULL && o->scope == NULL) ||

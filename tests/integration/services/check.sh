@@ -69,4 +69,6 @@ expect "PostgreSQL through PDO (Pdo\\Pgsql on PHP 8.4+): query and prepared stat
 expect "PostgreSQL through pgsql: pg_query, pg_query_params" "$(group 'SELECT ? AS pg_query' count) $(group 'SELECT $? AS pg_query_params' count)" "1 1"
 expect "MariaDB through mysqli: query, the procedural form, execute_query" \
     "$(group 'SELECT ? AS mysqli_query' count) $(group 'SELECT ? AS mysqli_procedural' count) $(group 'SELECT ? AS mysqli_execute_query' count)" "1 1 1"
+expect "a prepared mysqli statement's executions show its SQL" \
+    "$(group 'SELECT ? AS mysqli_prepared' count) $(group 'SELECT ? AS mysqli_prepared_procedural' count)" "3 1"
 exit $fail

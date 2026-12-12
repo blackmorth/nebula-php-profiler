@@ -44,6 +44,8 @@ ZEND_TLS io_request current;
 
 ZEND_TLS pending     open_calls[MAX_OPEN];  /* those below current.open_depth are under way */
 ZEND_TLS HashTable   transfers;    /* curl handle object id -> pending, between add and remove */
+/* mysqli statement object id -> the SQL it was prepared with: mysqli_stmt has no property that holds it. */
+ZEND_TLS HashTable   statements;
 ZEND_TLS HashTable   frame_ids;    /* zend_function pointer (+1 for the outermost script) -> frame id + 1 */
 
 /*
@@ -186,6 +188,38 @@ static zval *first_object_arg(zend_execute_data *ex, uint32_t index)
     return Z_TYPE_P(arg) == IS_OBJECT ? arg : NULL;
 }
 
+/* The statement object of a mysqli call: $stmt->execute(), or mysqli_stmt_execute($stmt). */
+static zval *statement_object(zend_execute_data *ex)
+{
+    return Z_TYPE(ex->This) == IS_OBJECT ? &ex->This : first_object_arg(ex, 0);
+}
+
+/* Keeps the SQL of a statement mysqli has just prepared: the one returned by mysqli::prepare(), or the one
+   mysqli_stmt::prepare() was called on when it returned true. */
+static void remember_statement(zend_execute_data *ex, const watch *w, const zval *return_value)
+{
+    const zval *stmt = NULL;
+    if (return_value && Z_TYPE_P(return_value) == IS_OBJECT) {
+        stmt = return_value;
+    } else if (return_value && Z_TYPE_P(return_value) == IS_TRUE) {
+        stmt = statement_object(ex);
+    }
+    zend_string *sql = stmt ? nebula_watch_label(ex, w) : NULL;
+    if (sql) {
+        zval text;
+        ZVAL_STR(&text, sql);
+        zend_hash_index_update(&statements, Z_OBJ_HANDLE_P(stmt), &text);
+    }
+}
+
+/* The SQL of the statement being executed, or NULL when it was prepared before the request was profiled. */
+static zend_string *statement_text(zend_execute_data *ex)
+{
+    const zval *stmt = statement_object(ex);
+    const zval *sql = stmt ? zend_hash_index_find(&statements, Z_OBJ_HANDLE_P(stmt)) : NULL;
+    return sql ? zend_string_copy(Z_STR_P(sql)) : NULL;
+}
+
 static void pending_free(pending *p)
 {
     if (p->label) {
@@ -262,7 +296,7 @@ static void call_begin(zend_execute_data *ex, const watch *w)
         p->start_ns = nebula_mono_ns();
         return;
     }
-    p->label = nebula_watch_label(ex, w);
+    p->label = w->label == LABEL_STATEMENT ? statement_text(ex) : nebula_watch_label(ex, w);
     if (w->label == LABEL_CURL_HANDLE) {
         zval *handle = first_object_arg(ex, 0);
         if (handle) {
@@ -316,7 +350,8 @@ static void call_end(const zend_execute_data *ex, zval *return_value)
         }
     }
     if (!label) {
-        /* No text to show (a command given as an array, a prepared mysqli statement): the function names it. */
+        /* No text to show (a command given as an array, a mysqli statement prepared before the request was
+           profiled): the function names it. */
         label = zend_string_init(p->w->display, strlen(p->w->display), 0);
     }
     if (nebula_request.active) {
@@ -388,6 +423,11 @@ static ZEND_NAMED_FUNCTION(wrapped_handler)
         original(INTERNAL_FUNCTION_PARAM_PASSTHRU);
         return;
     }
+    if (w->role == ROLE_PREPARE) {
+        original(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+        remember_statement(execute_data, w, return_value);
+        return;
+    }
     call_begin(execute_data, w);
     original(INTERNAL_FUNCTION_PARAM_PASSTHRU);
     if (w->role == ROLE_CALL) {
@@ -444,6 +484,7 @@ void nebula_io_request_start(void)
     memset(&current, 0, sizeof(current));
     current.request_id = nebula_request.id;
     zend_hash_init(&transfers, 8, NULL, transfer_dtor, 0);
+    zend_hash_init(&statements, 8, NULL, ZVAL_PTR_DTOR, 0);
     zend_hash_init(&frame_ids, 64, NULL, NULL, 0);
     start_frames();
     start_events();
@@ -500,5 +541,6 @@ void nebula_io_request_end(uint64_t id)
     }
     current.open_depth = 0;
     zend_hash_destroy(&transfers);
+    zend_hash_destroy(&statements);
     zend_hash_destroy(&frame_ids);
 }
