@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Browser extension: Firefox's default policy for Manifest V3 extensions turns `http://` calls into `https://`,
+  which an agent does not speak; the extension now gives its own policy.
+- Browser extension: when the agent does not answer, the popup names the address it tried, and tells another
+  server at that address from nothing at all.
+
 ## 1.9.2
 
 - Recommendations: the problems that come from the same calls are one problem. A loop of HTTP calls, their

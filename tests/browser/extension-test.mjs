@@ -1,4 +1,5 @@
 // Drives the browser extension in Chromium against the site and agent that run.sh starts.
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
@@ -13,6 +14,11 @@ const PW = process.env.PW || '';
 const AUTH = PW ? { Authorization: 'Basic ' + Buffer.from('nebula:' + PW).toString('base64') } : {};
 const agentRequests = async () => (await fetch(`${AGENT}/api/requests?limit=500`, { headers: AUTH })).json();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Firefox's default policy for Manifest V3 turns the http:// calls to the agent into https://; the manifest must
+// give its own. Chromium has no such default: driving the extension there cannot show it.
+const policy = JSON.parse(readFileSync(new URL('../../browser/manifest.json', import.meta.url))).content_security_policy?.extension_pages;
+check('the manifest keeps Firefox from upgrading calls to https', !!policy && !policy.includes('upgrade-insecure-requests'), policy);
 
 const context = await chromium.launchPersistentContext('', {
   headless: true,
@@ -47,6 +53,21 @@ await popup.waitForSelector('#agent.good, #agent.bad');
 check('the popup finds the agent', (await popup.textContent('#agent')).startsWith('agent '), await popup.textContent('#agent'));
 check('the popup shows the site', (await popup.textContent('#host')) === '127.0.0.1:8095');
 
+for (const [what, address, expected] of [
+  ['another server', SITE, 'not an agent'],
+  ['a closed port', 'http://127.0.0.1:9', 'agent not reachable'],
+]) {
+  await worker.evaluate((agentUrl) => chrome.storage.local.set({ agentUrl }), address);
+  await popup.reload();
+  await popup.waitForSelector('#agent.bad');
+  const help = await popup.textContent('#agent-help');
+  check(`${what} at the agent's address is told, with the address`,
+    (await popup.textContent('#agent')) === expected && help.includes(address.replace(/\/$/, '')), help);
+}
+await worker.evaluate((agentUrl) => chrome.storage.local.set({ agentUrl }), AGENT + '/');
+await popup.reload();
+await popup.waitForSelector('#agent.good');
+errors.length = 0; // the failed calls above are logged by the browser
 if (KEY) {
   await popup.click('#toggle');
   await site.reload();

@@ -15,6 +15,22 @@ function duration(ns) {
   return `${Math.round(ns / 1e3)} µs`;
 }
 
+// What went wrong with the agent, in short and with what to do. The address is named: the default one may well
+// belong to another local server.
+function agentProblem(error) {
+  const address = settings.agentUrl;
+  if (error instanceof AgentError && error.status === 401) {
+    return ['agent: wrong password', `${address} asks for the interface password: give it in the settings.`];
+  }
+  if (error instanceof AgentError && error.status === 421) {
+    return ['agent refuses this address', `Start the agent with -allowed-host to use it as ${address}.`];
+  }
+  if (error instanceof AgentError || error instanceof SyntaxError) { // an error, or a page instead of JSON
+    return ['not an agent', `${address} answers, but it is not nebula-agent: check the agent address in the settings.`];
+  }
+  return ['agent not reachable', `Nothing answers at ${address}: is nebula-agent running, and is this its address? See the settings.`];
+}
+
 async function showAgent() {
   const label = $('agent');
   try {
@@ -23,13 +39,11 @@ async function showAgent() {
     label.className = 'good';
     return true;
   } catch (error) {
-    const reasons = {
-      401: 'agent: wrong password',
-      421: 'agent refuses this address',
-    };
-    label.textContent = (error instanceof AgentError && reasons[error.status]) || 'agent not reachable';
+    const [problem, help] = agentProblem(error);
+    label.textContent = problem;
     label.className = 'bad';
-    label.title = `${settings.agentUrl}: check it runs, and the address in the settings`;
+    $('agent-help').textContent = help;
+    $('agent-help').hidden = false;
     return false;
   }
 }
