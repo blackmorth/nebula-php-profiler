@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.3
 
 - Browser extension: Firefox's default policy for Manifest V3 extensions turns `http://` calls into `https://`,
   which an agent does not speak; the extension now gives its own policy.
