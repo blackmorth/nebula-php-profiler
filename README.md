@@ -243,10 +243,13 @@ opens in the interface, and lists the tab's profiles with their duration and a l
   `-ui-password`, if any. They stay in the browser.
 - It says when a page comes back without a profile: no probe on that server, or a key it refuses.
 
-Install: the release's `nebula-browser-extension-<version>.zip` (or `make browser`). In Chromium,
-`chrome://extensions`, developer mode, **Load unpacked** on the unzipped folder. In Firefox, until the
-extension is signed by Mozilla, `about:debugging` → **This Firefox** → **Load Temporary Add-on** on the zip
-(gone at restart), or Firefox Developer Edition with `xpinstall.signatures.required` off.
+Install in Firefox: [`nebula-browser-extension-1.9.3.xpi`](https://github.com/blackmorth/nebula-php-profiler/releases/download/v1.9.3/nebula-browser-extension-1.9.3.xpi),
+signed by Mozilla; if Firefox saves it instead of asking to add it, drop the file on a Firefox window. It does not
+update by itself.
+
+In Chromium: unzip the release's `nebula-browser-extension-<version>.zip` (or `make browser`), then
+`chrome://extensions`, developer mode, **Load unpacked** on the folder. The same zip loads in Firefox until it
+restarts, to try a change: `about:debugging` → **This Firefox** → **Load Temporary Add-on**.
 
 ### Calls between your services
 

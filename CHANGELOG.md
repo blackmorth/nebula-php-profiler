@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Browser extension: signed by Mozilla, Firefox installs it for good (`nebula-browser-extension-1.9.3.xpi`, added to
+  the 1.9.3 release).
 - Recommendations: a worker warming up is no longer taken for a leak. The first visit of each page loads its classes
   and templates for good: twenty requests over ten pages read "311 KB more per request" where the worker then grew by
   50. The rule now looks at the second half of the requests between two restarts of the worker, and leaves out growth
