@@ -11,6 +11,18 @@
   and templates for good: twenty requests over ten pages read "311 KB more per request" where the worker then grew by
   50. The rule now looks at the second half of the requests between two restarts of the worker, and leaves out growth
   below 8 KB per request.
+- Recommendations checked on four more projects (two Symfony sites, Concrete CMS, a library's test suite):
+  - the time spent waiting for external commands is counted: `proc_open()` returns at once, the wait is in
+    `proc_close()` or Symfony's `Process::wait()`. A test suite spent 9 of its 12 seconds there, unreported;
+  - the cost of a storage check includes its client, not only the HTTP call: a page read "26 ms" for checks that
+    took 150, and lost 143 once they were cached;
+  - a problem that only some of the requests have shows what it costs them ("≈ 150 ms in 10 of 35 requests",
+    `concerned` in the API) instead of an average over all of them;
+  - loops of writes and slow writes have their own advice (rows written together, one transaction): an index or
+    a JOIN does nothing for an `INSERT`;
+  - the origin of a query is found in applications whose namespace is not declared: `Page::populatePage` rather
+    than Doctrine's `PDOStatement::execute`;
+  - a few exceptions in a run of several seconds are no longer an "exception loop".
 
 ## 1.9.3
 

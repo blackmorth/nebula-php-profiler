@@ -571,7 +571,7 @@ integers JavaScript represents exactly.
 | `GET /api/endpoints` | statistics per endpoint |
 | `GET /api/trends?days=7` | the history: each endpoint over the period and the one before |
 | `GET /api/trends/course?endpoint=…&days=7` | an endpoint hour by hour, and the functions whose self time changed most |
-| `GET /api/recommendations?…` | problems found and how to fix them, same selectors; `related` holds those with the same cause |
+| `GET /api/recommendations?…` | problems found and how to fix them, same selectors; `related` holds those with the same cause, `concerned` the cost in the requests that have the problem when not all do |
 | `GET /api/timeline/{id}?group=1` | samples of one request in time order, with its I/O events |
 | `GET /api/io?…` | queries, HTTP calls and file accesses: totals, groups, and the events of a single request |
 | `GET /api/errors?…` | PHP errors and exceptions, one group per place, with counts and the call stack of the first |

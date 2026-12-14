@@ -62,3 +62,30 @@ func TestASlowQueryRunInALoopIsOneProblem(t *testing.T) {
 		t.Errorf("want one problem with the other under it: %+v", problems)
 	}
 }
+
+func TestTheCostOfAStorageCheckIncludesItsClient(t *testing.T) {
+	const check = "Liip\\ImagineBundle\\Imagine\\Cache\\CacheManager::isStored"
+	s := NewStore(10)
+	// Two requests, one of which checks 10 files: 1 ms each on the network, 60 ms in all with the S3 client.
+	for id := uint64(1); id <= 2; id++ {
+		s.Apply(&protocol.RequestBegin{RequestID: id, SAPI: "fpm-fcgi", Method: "GET", URI: "/", IntervalNs: 1_000_000})
+		s.Apply(&protocol.Sample{RequestID: id, Weight: 40, Frames: []string{"{main}", "App\\Gallery::show"}})
+	}
+	s.Apply(&protocol.Sample{RequestID: 1, Weight: 60, Frames: []string{"{main}", "App\\Gallery::show", check, "Aws\\Signature\\SignatureV4::signRequest"}})
+	s.Apply(&protocol.Frames{RequestID: 1, Entries: []protocol.Frame{{ID: 0, Name: check}, {ID: 1, Name: "App\\Gallery::show"}}})
+	var events []protocol.Event
+	for range 10 {
+		events = append(events, protocol.Event{Kind: protocol.KindHTTP, DurationNs: 1_000_000, Status: 200, Label: "http://s3/photos/1.jpg", Frames: []uint32{0, 1}})
+	}
+	s.Apply(&protocol.Events{RequestID: 1, Entries: events})
+	for id := uint64(1); id <= 2; id++ {
+		s.Apply(&protocol.RequestEnd{RequestID: id, WallNs: 100_000_000})
+	}
+	r := recommendationsOf(s)["loop-http-1"]
+	if r.ImpactNs != 30_000_000 {
+		t.Errorf("spread over both requests: want 30 ms, got %+v", r)
+	}
+	if c := r.Concerned; c == nil || c.Requests != 1 || c.Of != 2 || c.ImpactNs != 60_000_000 {
+		t.Errorf("where it happens: want 60 ms in 1 request of 2, got %+v", c)
+	}
+}

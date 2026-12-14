@@ -15,6 +15,12 @@ function sameCause(r) {
     el('span', { class: 'fix' }, r.fix));
 }
 
+// cost: what a problem takes from each request, or from those that have it when the others do not.
+function cost(r) {
+  if (r.concerned?.impact_ns) return ` (≈ ${fmtNs(r.concerned.impact_ns)} in ${r.concerned.requests} of ${r.concerned.of} requests)`;
+  return r.impact_ns ? ` (≈ ${fmtNs(r.impact_ns)} per request)` : '';
+}
+
 export async function loadAdvice(suffix) {
   const box = $('#advice');
   if (state.view === 'endpoints' || state.view === 'compare') { box.hidden = true; return; }
@@ -29,7 +35,7 @@ export async function loadAdvice(suffix) {
       ' — ', list[0].title),
     el('ol', {}, ...list.map((r) => el('li', {},
       el('span', { class: 'sev ' + r.severity }, r.severity),
-      el('span', { class: 'title' }, r.title, r.impact_ns ? ` (≈ ${fmtNs(r.impact_ns)} per request)` : ''),
+      el('span', { class: 'title' }, r.title, cost(r)),
       el('span', { class: 'detail' + (r.id.startsWith('loop') || r.id === 'slow-query' ? ' code' : '') }, r.detail),
       el('span', { class: 'fix' }, r.fix),
       ...(r.related ?? []).map(sameCause)))));

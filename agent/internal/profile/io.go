@@ -217,8 +217,14 @@ func failed(e protocol.Event) bool {
 	return e.Status == 1 || e.Status >= 400
 }
 
+// plumbing are the libraries that make calls on behalf of others: never the code to look at first, even when the
+// application's own namespaces are not known.
+var plumbing = map[string]bool{"Amp": true, "Aws": true, "Cake": true, "Doctrine": true, "DoctrineProxies": true, "GuzzleHttp": true, "Http": true,
+	"Illuminate": true, "Laminas": true, "League": true, "Liip": true, "MongoDB": true, "Monolog": true, "Predis": true,
+	"Proxies": true, "Psr": true, "React": true, "Sentry": true, "Symfony": true, "Twig": true, "Zend": true}
+
 // originOf names the code that made a call: the innermost frame of the application (its namespaces, its
-// templates), else the innermost frame outside the libraries, else the innermost frame.
+// templates), else the innermost frame outside the libraries known to only pass calls on, else the innermost frame.
 func originOf(stack []string, app map[string]bool) string {
 	for _, f := range stack {
 		if app[libraryOf(f)] || strings.Contains(f, ".twig") {
@@ -226,7 +232,7 @@ func originOf(stack []string, app map[string]bool) string {
 		}
 	}
 	for _, f := range stack {
-		if libraryOf(f) == "" && !strings.HasPrefix(f, "{") && !strings.HasPrefix(f, "include ") {
+		if !plumbing[libraryOf(f)] && !strings.HasPrefix(f, "{") && !strings.HasPrefix(f, "include ") {
 			return f
 		}
 	}

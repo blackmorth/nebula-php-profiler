@@ -42,3 +42,12 @@ func storageCheckIn(stack []string) (storageCheck, bool) {
 	}
 	return storageCheck{}, false
 }
+
+func isStorageCheck(frame string) bool {
+	for _, check := range storageChecks {
+		if check.match(frame) {
+			return true
+		}
+	}
+	return false
+}

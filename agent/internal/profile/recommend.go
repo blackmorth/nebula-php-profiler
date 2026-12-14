@@ -32,11 +32,21 @@ type Recommendation struct {
 	Fix      string   `json:"fix"`
 	// ImpactNs is the time per request the problem costs, as far as it can be measured; 0 when it cannot.
 	ImpactNs uint64 `json:"impact_ns"`
+	// Concerned says which part of the requests has the problem, when not all of them do: ImpactNs, spread over
+	// every request, would hide what it costs where it happens.
+	Concerned *Concerned `json:"concerned,omitempty"`
 	// Related are the other problems with the same cause, the most serious first: fixing one fixes them all, or
 	// most of them.
 	Related []Recommendation `json:"related,omitempty"`
 	// cause names the statement (see ioCause) the problem comes from; empty when it is not known to be one.
 	cause string
+}
+
+// Concerned is the part of the selected requests a problem was seen in.
+type Concerned struct {
+	Requests int    `json:"requests"`
+	Of       int    `json:"of"`
+	ImpactNs uint64 `json:"impact_ns"` // per request concerned
 }
 
 // devEnvironments are APP_ENV values where checking files for changes is expected.
@@ -174,6 +184,15 @@ func (f *findings) timeIn(kind frameKind) uint64 {
 	return f.timeByKind[bits.TrailingZeros8(uint8(kind))]
 }
 
+// addFor adds a problem seen in some of the requests only, totalNs being what it costs all of them together.
+func (f *findings) addFor(requests int, totalNs uint64, r Recommendation) {
+	r.ImpactNs = f.perRequest(totalNs)
+	if requests > 0 && requests < len(f.requests) {
+		r.Concerned = &Concerned{Requests: requests, Of: len(f.requests), ImpactNs: totalNs / uint64(requests)}
+	}
+	f.add(r)
+}
+
 // costs says how much of the time ns is, and how much per request: "12% of the time (3.4 ms per request)".
 func (f *findings) costs(ns uint64) string {
 	return pct(f.share(ns)) + " of the time (" + fmtMs(f.perRequest(ns)) + " per request)"
@@ -280,8 +299,32 @@ var (
 	}
 )
 
+const (
+	writeLoopFix = "Write the rows together: one INSERT with several VALUES, or one UPDATE or DELETE with WHERE id IN (...); " +
+		"at least put the loop in one transaction, so that the database flushes to disk once instead of at every statement."
+	slowWriteFix = "A write of a few rows mostly waits for the disk (one flush per transaction) or for a lock held by another one: " +
+		"gather the writes of the request in one transaction, and keep transactions short. " +
+		"An UPDATE or DELETE also needs an index on the columns of its WHERE."
+)
+
+// isWrite tells whether a query changes rows; the advice for reads (a JOIN, an index) does not apply to it.
+func isWrite(query string) bool {
+	verb, _, _ := strings.Cut(strings.TrimSpace(query), " ")
+	switch strings.ToUpper(verb) {
+	case "INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE":
+		return true
+	}
+	return false
+}
+
 // ioLoops: the same query, cache or HTTP call repeated from one place (N+1), the three costliest.
 func (f *findings) ioLoops() {
+	var storageCalls uint64 // time of the HTTP calls that check files on a storage
+	for _, g := range f.io.Groups {
+		if _, ok := storageCheckIn(g.loopStack); ok && g.Kind == "http" {
+			storageCalls += g.TotalNs
+		}
+	}
 	loops := 0
 	for _, g := range f.io.Groups {
 		if !g.Repeated || loops >= 3 || loopWhat[g.Kind] == "" {
@@ -292,13 +335,21 @@ func (f *findings) ioLoops() {
 		if g.MaxPerRequest >= 20 {
 			sev = SeverityHigh
 		}
-		what, fix := loopWhat[g.Kind]+" is run", loopFix[g.Kind]
+		what, fix, cost := loopWhat[g.Kind]+" is run", loopFix[g.Kind], g.TotalNs
+		if g.Kind == "sql" && isWrite(g.Fingerprint) {
+			fix = writeLoopFix
+		}
 		if known, ok := storageCheckIn(g.loopStack); ok && g.Kind == "http" {
 			what, fix = known.what, known.fix
+			// The client (building, signing and reading each call) often costs more than the call itself: count
+			// the whole check, shared between the groups in proportion to their calls.
+			if checks := f.timeIn(frameStorageCheck); storageCalls > 0 {
+				cost = max(cost, uint64(float64(checks)*float64(g.TotalNs)/float64(storageCalls)))
+			}
 		}
-		f.add(Recommendation{ID: "loop-" + g.Kind + "-" + strconv.Itoa(loops), Severity: sev,
+		f.addFor(g.Requests, cost, Recommendation{ID: "loop-" + g.Kind + "-" + strconv.Itoa(loops), Severity: sev,
 			Title:  fmt.Sprintf("%s %d times in one request, from %s", what, g.MaxPerRequest, shortFrame(g.Origin)),
-			Detail: g.Fingerprint, Fix: fix, ImpactNs: f.perRequest(g.TotalNs), cause: ioCause(g.Kind, g.Fingerprint)})
+			Detail: g.Fingerprint, Fix: fix, cause: ioCause(g.Kind, g.Fingerprint)})
 	}
 }
 
@@ -308,8 +359,12 @@ func (f *findings) failingCallsAndSlowQueries() {
 			f.add(f.failingCalls(g))
 		}
 		if g.Kind == "sql" && g.MaxNs >= 100_000_000 {
-			f.add(Recommendation{ID: "slow-query", Severity: SeverityMedium, Title: "Slow query: " + fmtMs(g.MaxNs),
-				Detail: g.Fingerprint, Fix: "Run EXPLAIN on it: an index on the columns of the WHERE and JOIN clauses is the usual fix.", ImpactNs: g.MaxNs,
+			fix := "Run EXPLAIN on it: an index on the columns of the WHERE and JOIN clauses is the usual fix."
+			if isWrite(g.Fingerprint) {
+				fix = slowWriteFix
+			}
+			f.addFor(g.Requests, g.TotalNs, Recommendation{ID: "slow-query", Severity: SeverityMedium, Title: "Slow query: " + fmtMs(g.MaxNs),
+				Detail: g.Fingerprint, Fix: fix,
 				cause: ioCause(g.Kind, g.Fingerprint)})
 		}
 	}
@@ -349,17 +404,70 @@ func (f *findings) fileAccess() {
 
 // waits: sleeps and external commands.
 func (f *findings) waits() {
+	var slept, starting uint64
+	commands := 0
 	for _, t := range f.io.Totals {
-		if t.Kind == "sleep" && f.share(t.TotalNs) >= 0.05 {
-			f.add(Recommendation{ID: "sleep", Severity: SeverityMedium, Title: "PHP sleeps " + fmtMs(f.perRequest(t.TotalNs)) + " per request",
-				Detail: "sleep() and usleep() calls: the request waits without doing anything.", Fix: "Remove the waits from the request path, or move the work to a queue.", ImpactNs: f.perRequest(t.TotalNs)})
-		}
-		if t.Kind == "exec" && f.share(t.TotalNs) >= 0.05 {
-			f.add(Recommendation{ID: "exec", Severity: SeverityMedium, Title: fmt.Sprintf("%d external commands per request", t.Count/len(f.requests)),
-				Detail: "Starting a process (proc_open, shell_exec, exec) takes " + fmtMs(f.perRequest(t.TotalNs)) + " per request.",
-				Fix:    "Use a PHP library instead of the command, or run it in a background job.", ImpactNs: f.perRequest(t.TotalNs)})
+		switch t.Kind {
+		case "sleep":
+			slept = t.TotalNs
+		case "exec":
+			starting, commands = t.TotalNs, t.Count
 		}
 	}
+	// Symfony Process sleeps between two looks at its command: that is waiting for the command, not a pause.
+	if inCommands := f.sleepsInCommands(); slept > inCommands {
+		slept -= inCommands
+	} else {
+		slept = 0
+	}
+	if f.share(slept) >= 0.05 {
+		f.addFor(f.requestsWith(protocol.KindSleep), slept, Recommendation{ID: "sleep", Severity: SeverityMedium, Title: "PHP sleeps " + pct(f.share(slept)) + " of the time",
+			Detail: "sleep() and usleep() calls: the request waits without doing anything.", Fix: "Remove the waits from the request path, or move the work to a queue."})
+	}
+	// proc_open() returns as soon as the command is started: its end is waited for elsewhere, which only the samples show.
+	if spent := starting + f.timeIn(frameCommandWait); commands > 0 && f.share(spent) >= 0.05 {
+		f.addFor(f.requestsWith(protocol.KindExec), spent, Recommendation{ID: "exec", Severity: severityFor(f.share(spent), 0.5), Title: "External commands take " + pct(f.share(spent)) + " of the time",
+			Detail: countPerRequest(uint64(commands), len(f.requests), "command", "commands") + " (proc_open, shell_exec, exec): PHP starts them and waits for their end." + f.commandOrigin(),
+			Fix:    "Use a PHP library instead of the command, run several commands at the same time, or run them in a background job."})
+	}
+}
+
+// requestsWith counts the requests that have events of a kind.
+func (f *findings) requestsWith(kind uint8) int {
+	n := 0
+	for _, r := range f.requests {
+		if r.countKind(kind) > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// commandOrigin names the code that runs the most commands, for the detail of a recommendation.
+func (f *findings) commandOrigin() string {
+	var most IOGroup
+	for _, g := range f.io.Groups {
+		if g.Kind == "exec" && g.Count > most.Count {
+			most = g
+		}
+	}
+	if most.Origin == "" {
+		return ""
+	}
+	return " Most come from " + shortFrame(most.Origin) + "."
+}
+
+// sleepsInCommands is the sampled time of the sleeps made while waiting for an external command.
+func (f *findings) sleepsInCommands() uint64 {
+	var total uint64
+	for _, r := range f.requests {
+		for _, st := range r.stacks {
+			if st.frameKinds()&frameCommandWait != 0 && st.Frames[len(st.Frames)-1] == "usleep" {
+				total += st.Ticks * r.IntervalNs
+			}
+		}
+	}
+	return total
 }
 
 // phpErrors reports the errors the application raises: a fatal error first, then warnings and notices (bugs
@@ -398,11 +506,20 @@ func (f *findings) phpErrors() {
 	}
 }
 
+// exceptionCostNs is the order of magnitude of what throwing and catching an exception costs.
+const exceptionCostNs = 50_000
+
+// negligible: a few exceptions in a long run (a test suite, an import) are not a loop worth a look. Under a
+// thousandth of the average request, unless they report failed calls, which cost much more than the exception.
+func (f *findings) negligible(g ErrorGroup) bool {
+	return uint64(g.MaxPerRequest)*exceptionCostNs < f.perRequest(f.sampledNs)/1000 && f.failedCallBehind(g) == ""
+}
+
 // exceptionLoops reports an exception thrown again and again from one place in a request: exceptions used as
 // control flow, each one building a stack trace.
 func (f *findings) exceptionLoops() {
 	for _, g := range f.errors.Groups {
-		if g.Kind == "exception" && g.MaxPerRequest >= RepeatedAt && !isUntypedDoctrineParameter(g) {
+		if g.Kind == "exception" && g.MaxPerRequest >= RepeatedAt && !isUntypedDoctrineParameter(g) && !f.negligible(g) {
 			f.add(Recommendation{ID: "exception-loop", Severity: SeverityMedium,
 				Title:  fmt.Sprintf("%s thrown up to %d times in one request", g.Type, g.MaxPerRequest),
 				Detail: fmt.Sprintf("%s:%d, from %s. Creating an exception collects the call stack.", g.File, g.Line, g.Origin),
@@ -448,6 +565,8 @@ const (
 	frameConfigFresh                        // checking the files behind the config cache
 	frameAutoload                           // Composer looking for a class file
 	frameFileCheck                          // stat-like calls
+	frameStorageCheck                       // asking a remote storage whether a file exists
+	frameCommandWait                        // waiting for the end of an external command
 )
 
 func kindsOf(f string) frameKind {
@@ -467,6 +586,11 @@ func kindsOf(f string) frameKind {
 	switch f {
 	case "file_exists", "is_file", "is_dir", "filemtime", "stat", "realpath", "is_readable", "glob", "scandir":
 		k |= frameFileCheck
+	case "proc_close", "Symfony\\Component\\Process\\Process::wait":
+		k |= frameCommandWait
+	}
+	if isStorageCheck(f) {
+		k |= frameStorageCheck
 	}
 	return k
 }
