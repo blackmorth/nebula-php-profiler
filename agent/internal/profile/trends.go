@@ -38,6 +38,7 @@ func trendSummaryOf(h *HourStats) TrendSummary {
 // EndpointTrend compares an endpoint over a period with the period before.
 type EndpointTrend struct {
 	Endpoint string       `json:"endpoint"`
+	Site     string       `json:"site,omitempty"`
 	Now      TrendSummary `json:"now"`
 	Before   TrendSummary `json:"before"`
 	// ChangePct is the change of the median wall time; absent when one of the periods has no request.
@@ -82,7 +83,8 @@ func (h *History) Endpoints(now time.Time, period time.Duration) []EndpointTrend
 	}
 	out := []EndpointTrend{}
 	for name := range names {
-		t := EndpointTrend{Endpoint: name, Now: trendSummaryOf(h.sum(name, current)), Before: trendSummaryOf(h.sum(name, before))}
+		ep := siteEndpointOf(name)
+		t := EndpointTrend{Endpoint: ep.endpoint, Site: ep.site, Now: trendSummaryOf(h.sum(name, current)), Before: trendSummaryOf(h.sum(name, before))}
 		if t.Now.MedianNs > 0 && t.Before.MedianNs > 0 {
 			change := int((float64(t.Now.MedianNs)/float64(t.Before.MedianNs) - 1) * 100)
 			t.ChangePct = &change
@@ -98,7 +100,7 @@ func (h *History) Endpoints(now time.Time, period time.Duration) []EndpointTrend
 		out = append(out, t)
 	}
 	slices.SortFunc(out, func(a, b EndpointTrend) int {
-		return cmp.Or(cmp.Compare(b.Now.Requests, a.Now.Requests), cmp.Compare(a.Endpoint, b.Endpoint))
+		return cmp.Or(cmp.Compare(b.Now.Requests, a.Now.Requests), cmp.Compare(a.Endpoint, b.Endpoint), cmp.Compare(a.Site, b.Site))
 	})
 	return out
 }
@@ -120,6 +122,7 @@ type FunctionTrend struct {
 // the period before.
 type EndpointCourse struct {
 	Endpoint  string          `json:"endpoint"`
+	Site      string          `json:"site,omitempty"`
 	StepHours int64           `json:"step_hours"`
 	Points    []TrendPoint    `json:"points"`
 	Functions []FunctionTrend `json:"functions"`
@@ -130,15 +133,16 @@ const maxCoursePoints = 168
 
 const shownFunctionTrends = 10
 
-func (h *History) Course(endpoint string, now time.Time, period time.Duration) EndpointCourse {
+func (h *History) Course(site, endpoint string, now time.Time, period time.Duration) EndpointCourse {
 	current, before := periodWindows(now, period)
 	span := current.last - current.first + 1
 	step := (span + maxCoursePoints - 1) / maxCoursePoints
-	course := EndpointCourse{Endpoint: endpoint, StepHours: step, Points: []TrendPoint{}, Functions: []FunctionTrend{}}
+	course := EndpointCourse{Endpoint: endpoint, Site: site, StepHours: step, Points: []TrendPoint{}, Functions: []FunctionTrend{}}
+	key := siteEndpoint{site: site, endpoint: endpoint}.historyKey()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for first := current.first; first <= current.last; first += step {
-		stats := h.sum(endpoint, window{first, min(first+step-1, current.last)})
+		stats := h.sum(key, window{first, min(first+step-1, current.last)})
 		course.Points = append(course.Points, TrendPoint{Start: time.Unix(first*3600, 0).UTC(), TrendSummary: trendSummaryOf(stats)})
 	}
 
@@ -146,12 +150,12 @@ func (h *History) Course(endpoint string, now time.Time, period time.Duration) E
 	perRequest := func(w window) map[string]float64 {
 		firstDay, lastDay := w.first/24, w.last/24
 		out := map[string]float64{}
-		requests := h.sum(endpoint, window{firstDay * 24, lastDay*24 + 23}).Requests
+		requests := h.sum(key, window{firstDay * 24, lastDay*24 + 23}).Requests
 		if requests == 0 {
 			return out
 		}
 		for day := firstDay; day <= lastDay; day++ {
-			for name, ns := range h.days[day][endpoint] {
+			for name, ns := range h.days[day][key] {
 				out[name] += float64(ns) / float64(requests)
 			}
 		}

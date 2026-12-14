@@ -1,13 +1,13 @@
 // Trends: what the history keeps beyond the latest requests, an endpoint over days against the period before.
 
-import { $, api, el, fmtBytes, fmtNs, state, svgEl } from './core.js';
+import { $, api, el, fmtBytes, fmtNs, siteTag, state, svgEl } from './core.js';
 import { sortRows } from './tables.js';
 
 export let lastTrends = [];
 
 export async function loadTrends() {
   const days = $('#trend-days').value;
-  renderTrends(await api('api/trends?days=' + days));
+  renderTrends((await api('api/trends?days=' + days)).filter((t) => !state.site || t.site === state.site));
   if (state.trendEndpoint) await loadCourse(state.trendEndpoint);
   else $('#trend-course').hidden = true;
 }
@@ -31,10 +31,10 @@ export function renderTrends(rows) {
     change: t.change_pct ?? -Infinity,
   }));
   $('#trend-table tbody').replaceChildren(...sortRows('trend-table', data, 'requests').map((t) => el('tr', {
-    class: 'clickable' + (t.endpoint === state.trendEndpoint ? ' selected' : ''), title: 'Show its course',
-    onclick: () => { state.trendEndpoint = t.endpoint; renderTrends(lastTrends); loadCourse(t.endpoint); },
+    class: 'clickable' + (t.endpoint === state.trendEndpoint?.endpoint && t.site === state.trendEndpoint.site ? ' selected' : ''), title: 'Show its course',
+    onclick: () => { state.trendEndpoint = { endpoint: t.endpoint, site: t.site }; renderTrends(lastTrends); loadCourse(state.trendEndpoint); },
   },
-    el('td', { class: 'name' }, t.endpoint),
+    el('td', { class: 'name' }, t.endpoint, ' ', siteTag(t.site)),
     el('td', { class: 'num' }, t.requests),
     el('td', { class: 'num' }, fmtNs(t.median_ns)),
     el('td', { class: 'num' }, fmtNs(t.p95_ns)),
@@ -70,11 +70,11 @@ function pathOf(points) {
   return d;
 }
 
-async function loadCourse(endpoint) {
+async function loadCourse({ endpoint, site }) {
   const days = $('#trend-days').value;
-  const course = await api('api/trends/course?days=' + days + '&endpoint=' + encodeURIComponent(endpoint));
+  const course = await api('api/trends/course?days=' + days + '&endpoint=' + encodeURIComponent(endpoint) + (site ? '&site=' + encodeURIComponent(site) : ''));
   $('#trend-course').hidden = false;
-  $('#trend-title').textContent = endpoint;
+  $('#trend-title').replaceChildren(endpoint, ' ', siteTag(site) ?? '');
   $('#trend-chart').replaceChildren(chart(course));
   $('#trend-fn-table tbody').replaceChildren(...course.functions.map((f) => {
     const pct = f.before_ns ? Math.round((f.now_ns / f.before_ns - 1) * 100) : undefined;

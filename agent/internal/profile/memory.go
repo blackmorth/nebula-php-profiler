@@ -75,8 +75,15 @@ func (f *findings) workerMemoryLeak() {
 	if leads := allocators(worst.requests, 3); len(leads) > 0 {
 		detail += " The code that gains the most memory while it runs: " + strings.Join(leads, ", ") + "."
 	}
+	title := "Memory leaks in a worker: %s more per request"
+	if f.timeIn(frameSymfonyDebug) > 0 {
+		// The collectors, the query log and the traceable services of debug mode keep what each request did.
+		severity = SeverityLow
+		title = "Memory grows in a worker in debug mode: %s more per request"
+		detail = "Symfony's debug mode keeps data about each request, which may be all of it: profile with APP_DEBUG=0 to see whether the application leaks. " + detail
+	}
 	f.add(Recommendation{ID: "worker-memory-leak", Severity: severity,
-		Title:  fmt.Sprintf("Memory leaks in a worker: %s more per request", fmtBytes(uint64(worst.perReq))),
+		Title:  fmt.Sprintf(title, fmtBytes(uint64(worst.perReq))),
 		Detail: detail,
 		Fix: "Something kept between requests grows: a static or service property that accumulates (an array used as a cache, a logger " +
 			"buffer, Doctrine's identity map). Reset it after each request: services implementing ResetInterface (kernel.reset) in " +

@@ -24,6 +24,11 @@ function init() {
     selectScope({ kind: 'all' });
   });
   $('#scope-all').addEventListener('click', () => selectScope({ kind: 'all' }));
+  $('#site-filter').addEventListener('change', (e) => {
+    Object.assign(state, { site: e.target.value, endpoint: '', trendEndpoint: null });
+    $('#endpoint-filter').value = '';
+    selectScope({ kind: 'all' });
+  });
   $('#endpoint-filter').addEventListener('change', (e) => { state.endpoint = e.target.value; selectScope({ kind: 'all' }); });
 
   const canvas = $('#flame');

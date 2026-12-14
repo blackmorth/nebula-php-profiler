@@ -110,6 +110,9 @@ type History struct {
 	hours map[int64]map[string]*HourStats        // unix hour → endpoint
 	days  map[int64]map[string]map[string]uint64 // unix day → endpoint → function → self time, ns
 	dirty bool
+	// unsited are the endpoints of a file saved before sites were known. The first site seen with one takes over
+	// its past, so that an upgrade does not cut the trends.
+	unsited map[string]bool
 }
 
 func NewHistory(keep time.Duration) *History {
@@ -145,12 +148,14 @@ func (h *History) Record(at time.Time, s Summary, metrics map[string]float64, fu
 		stats.Fatal = 1
 	}
 	stats.Walls[wallBucket(s.WallNs)] = 1
-	endpoint := TrendEndpoint(s.Endpoint)
+	ep := siteEndpoint{site: s.Site, endpoint: TrendEndpoint(s.Endpoint)}
+	endpoint := ep.historyKey()
 	hour, day := at.Unix()/3600, at.Unix()/86400
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.dirty = true
+	h.adoptUnsited(ep)
 	byEndpoint := h.hours[hour]
 	if byEndpoint == nil {
 		byEndpoint = map[string]*HourStats{}
@@ -186,6 +191,26 @@ func (h *History) Record(at time.Time, s Summary, metrics map[string]float64, fu
 	}
 }
 
+// adoptUnsited gives a site the past its endpoint has in a file saved before sites were known.
+func (h *History) adoptUnsited(ep siteEndpoint) {
+	if ep.site == "" || !h.unsited[ep.endpoint] {
+		return
+	}
+	delete(h.unsited, ep.endpoint)
+	for _, byEndpoint := range h.hours {
+		if past := byEndpoint[ep.endpoint]; past != nil && byEndpoint[ep.historyKey()] == nil {
+			byEndpoint[ep.historyKey()] = past
+			delete(byEndpoint, ep.endpoint)
+		}
+	}
+	for _, byEndpoint := range h.days {
+		if past := byEndpoint[ep.endpoint]; past != nil && byEndpoint[ep.historyKey()] == nil {
+			byEndpoint[ep.historyKey()] = past
+			delete(byEndpoint, ep.endpoint)
+		}
+	}
+}
+
 // prune forgets what is older than the history keeps.
 func (h *History) prune(now time.Time) {
 	oldest := now.Add(-h.keep).Unix()
@@ -207,6 +232,8 @@ func (h *History) prune(now time.Time) {
 type historyFile struct {
 	Hours map[int64]map[string]*HourStats        `json:"hours"`
 	Days  map[int64]map[string]map[string]uint64 `json:"days"`
+	// Sited is set since the keys name the site, see siteEndpoint.historyKey.
+	Sited bool `json:"sited"`
 }
 
 // historyFileName must not end like the saved profiles (savedSuffix), or they would load it as one.
@@ -238,6 +265,14 @@ func (h *History) Load(dir string) error {
 	if saved.Days != nil {
 		h.days = saved.Days
 	}
+	if !saved.Sited {
+		h.unsited = map[string]bool{}
+		for _, byEndpoint := range h.hours {
+			for endpoint := range byEndpoint {
+				h.unsited[endpoint] = endpoint != otherEndpoints
+			}
+		}
+	}
 	return nil
 }
 
@@ -250,7 +285,7 @@ func (h *History) Save(dir string, now time.Time) error {
 		return nil
 	}
 	h.dirty = false
-	data, err := json.Marshal(historyFile{Hours: h.hours, Days: h.days})
+	data, err := json.Marshal(historyFile{Hours: h.hours, Days: h.days, Sited: true})
 	h.mu.Unlock()
 	if err != nil {
 		return err

@@ -265,28 +265,60 @@ func (f *findings) symfonyDebug() {
 
 // filesCheckedOnEveryPage: AssetMapper, the config cache.
 func (f *findings) filesCheckedOnEveryPage() {
-	assets := f.timeIn(frameAssetMapper)
-	fresh := f.timeIn(frameConfigFresh)
-	if assets > 0 && f.share(assets) >= 0.05 {
-		f.add(Recommendation{ID: "asset-mapper", Severity: severityFor(f.share(assets), 0.25), Title: "AssetMapper checks the assets on every page",
-			Detail:   "Building the import map and checking each asset file for changes takes " + f.costs(assets) + ".",
+	assets, fresh := f.usual(frameAssetMapper), f.usual(frameConfigFresh)
+	if assets.share >= 0.05 {
+		f.add(Recommendation{ID: "asset-mapper", Severity: severityFor(assets.share, 0.25), Title: "AssetMapper checks the assets on every page",
+			Detail:   "Building the import map and checking each asset file for changes takes " + assets.String() + ".",
 			Fix:      "In production, run php bin/console asset-map:compile when deploying: assets are then served as files, without any check.",
-			ImpactNs: f.perRequest(assets)})
-	} else if fresh > 0 && f.share(fresh) >= 0.05 {
-		f.add(Recommendation{ID: "config-fresh", Severity: severityFor(f.share(fresh), 0.25), Title: "Symfony checks its cache for changes on every request",
-			Detail: "Checking the configuration files behind the cache takes " + pct(f.share(fresh)) + " of the time; this happens in debug mode.",
-			Fix:    "APP_DEBUG=0 in production.", ImpactNs: f.perRequest(fresh)})
+			ImpactNs: assets.ns})
+	} else if fresh.share >= 0.05 {
+		f.add(Recommendation{ID: "config-fresh", Severity: severityFor(fresh.share, 0.25), Title: "Symfony checks its cache for changes on every request",
+			Detail: "Checking the configuration files behind the cache takes " + pct(fresh.share) + " of the time; this happens in debug mode.",
+			Fix:    "APP_DEBUG=0 in production.", ImpactNs: fresh.ns})
 	}
 }
 
 // composerAutoload: Composer looking up class files on disk.
 func (f *findings) composerAutoload() {
-	autoload := f.timeIn(frameAutoload)
-	if autoload > 0 && f.share(autoload) >= 0.03 {
-		f.add(Recommendation{ID: "composer-autoload", Severity: severityFor(f.share(autoload), 0.10), Title: "The Composer autoloader searches for class files",
-			Detail: "Finding the file of each class on disk takes " + f.costs(autoload) + ".",
-			Fix:    "composer dump-autoload --optimize --classmap-authoritative when deploying (or --apcu).", ImpactNs: f.perRequest(autoload)})
+	if autoload := f.usual(frameAutoload); autoload.share >= 0.03 {
+		f.add(Recommendation{ID: "composer-autoload", Severity: severityFor(autoload.share, 0.10), Title: "The Composer autoloader searches for class files",
+			Detail: "Finding the file of each class on disk takes " + autoload.String() + ".",
+			Fix:    "composer dump-autoload --optimize --classmap-authoritative when deploying (or --apcu).", ImpactNs: autoload.ns})
 	}
+}
+
+// usualCost is what some work costs a request, as a time and as a share of it.
+type usualCost struct {
+	ns    uint64
+	share float64
+}
+
+func (c usualCost) String() string {
+	return pct(c.share) + " of the time (" + fmtMs(c.ns) + " per request)"
+}
+
+// usual is the cost of the code of a kind in the median request: the first one after a start compiles every file and
+// loads every class, and alone it can weigh more than all the others together. The mean, when there are too few
+// requests to tell.
+func (f *findings) usual(kind frameKind) usualCost {
+	if len(f.requests) < minRequestsForWarmup {
+		total := f.timeIn(kind)
+		return usualCost{ns: f.perRequest(total), share: f.share(total)}
+	}
+	spent, walls := make([]uint64, len(f.requests)), make([]uint64, len(f.requests))
+	for i, r := range f.requests {
+		walls[i] = r.SampledWallNs()
+		for _, st := range r.stacks {
+			if st.frameKinds()&kind != 0 {
+				spent[i] += st.Ticks * r.IntervalNs
+			}
+		}
+	}
+	median := usualCost{ns: medianOf(spent)}
+	if wall := medianOf(walls); wall > 0 {
+		median.share = float64(median.ns) / float64(wall)
+	}
+	return median
 }
 
 // loopWhat and loopFix describe the I/O kinds whose loops (N+1) are reported.
@@ -319,12 +351,6 @@ func isWrite(query string) bool {
 
 // ioLoops: the same query, cache or HTTP call repeated from one place (N+1), the three costliest.
 func (f *findings) ioLoops() {
-	var storageCalls uint64 // time of the HTTP calls that check files on a storage
-	for _, g := range f.io.Groups {
-		if _, ok := storageCheckIn(g.loopStack); ok && g.Kind == "http" {
-			storageCalls += g.TotalNs
-		}
-	}
 	loops := 0
 	for _, g := range f.io.Groups {
 		if !g.Repeated || loops >= 3 || loopWhat[g.Kind] == "" {
@@ -335,19 +361,14 @@ func (f *findings) ioLoops() {
 		if g.MaxPerRequest >= 20 {
 			sev = SeverityHigh
 		}
-		what, fix, cost := loopWhat[g.Kind]+" is run", loopFix[g.Kind], g.TotalNs
+		what, fix := loopWhat[g.Kind]+" is run", loopFix[g.Kind]
 		if g.Kind == "sql" && isWrite(g.Fingerprint) {
 			fix = writeLoopFix
 		}
 		if known, ok := storageCheckIn(g.loopStack); ok && g.Kind == "http" {
 			what, fix = known.what, known.fix
-			// The client (building, signing and reading each call) often costs more than the call itself: count
-			// the whole check, shared between the groups in proportion to their calls.
-			if checks := f.timeIn(frameStorageCheck); storageCalls > 0 {
-				cost = max(cost, uint64(float64(checks)*float64(g.TotalNs)/float64(storageCalls)))
-			}
 		}
-		f.addFor(g.Requests, cost, Recommendation{ID: "loop-" + g.Kind + "-" + strconv.Itoa(loops), Severity: sev,
+		f.addFor(g.Requests, f.loopCost(g), Recommendation{ID: "loop-" + g.Kind + "-" + strconv.Itoa(loops), Severity: sev,
 			Title:  fmt.Sprintf("%s %d times in one request, from %s", what, g.MaxPerRequest, shortFrame(g.Origin)),
 			Detail: g.Fingerprint, Fix: fix, cause: ioCause(g.Kind, g.Fingerprint)})
 	}
@@ -389,10 +410,17 @@ func (f *findings) failingCalls(g IOGroup) Recommendation {
 }
 
 func (f *findings) fileAccess() {
-	if per := f.fileEvents / len(f.requests); per >= 30 {
+	var reading uint64
+	for _, t := range f.io.Totals {
+		if t.Kind == "file" {
+			reading = t.TotalNs
+		}
+	}
+	// The count alone says little of a long run: 100 reads are nothing to a test suite of ten seconds.
+	if per := f.fileEvents / len(f.requests); per >= 30 && f.share(reading) >= 0.01 {
 		f.add(Recommendation{ID: "file-reads", Severity: SeverityLow, Title: fmt.Sprintf("%d file reads per request", per),
 			Detail: "file_get_contents and file_put_contents calls; each one goes to the disk unless the result is cached.",
-			Fix:    "Read the files once and keep the result (in a cache pool or OPcache-backed PHP arrays)."})
+			Fix:    "Read the files once and keep the result (in a cache pool or OPcache-backed PHP arrays).", ImpactNs: f.perRequest(reading)})
 	}
 	stat := f.timeIn(frameFileCheck)
 	if stat > 0 && f.share(stat) >= 0.05 {
@@ -543,7 +571,11 @@ func countPerRequest(count uint64, requests int, singular, plural string) string
 	case per < 1:
 		return fmt.Sprintf("%d %s in %d requests", count, word, requests)
 	case per < 10:
-		return strings.TrimSuffix(strconv.FormatFloat(per, 'f', 1, 64), ".0") + " " + plural + " per request"
+		average := strings.TrimSuffix(strconv.FormatFloat(per, 'f', 1, 64), ".0")
+		if average == "1" {
+			return "1 " + singular + " per request"
+		}
+		return average + " " + plural + " per request"
 	}
 	return strconv.FormatUint(uint64(per+0.5), 10) + " " + plural + " per request"
 }
@@ -565,7 +597,6 @@ const (
 	frameConfigFresh                        // checking the files behind the config cache
 	frameAutoload                           // Composer looking for a class file
 	frameFileCheck                          // stat-like calls
-	frameStorageCheck                       // asking a remote storage whether a file exists
 	frameCommandWait                        // waiting for the end of an external command
 )
 
@@ -588,9 +619,6 @@ func kindsOf(f string) frameKind {
 		k |= frameFileCheck
 	case "proc_close", "Symfony\\Component\\Process\\Process::wait":
 		k |= frameCommandWait
-	}
-	if isStorageCheck(f) {
-		k |= frameStorageCheck
 	}
 	return k
 }

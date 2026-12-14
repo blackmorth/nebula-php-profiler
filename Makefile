@@ -20,7 +20,7 @@ help:
 	@echo "make agent         agent binaries for linux amd64 and arm64 in dist/agent"
 	@echo "make probe         nebula.so for PHP $(PHP) in dist/probe (Docker)"
 	@echo "make probes        nebula.so for PHP $(PHPS)"
-	@echo "make browser       the browser extension as a zip in dist, for Firefox and Chromium"
+	@echo "make browser       the browser extension as zips in dist, one for Firefox and one for Chrome"
 	@echo "make demo          demo shop with the profiler: http://localhost:8080 and http://localhost:8082"
 
 test:
@@ -103,6 +103,8 @@ browser-test:
 browser:
 	@mkdir -p dist
 	cd browser && python3 -m zipfile -c ../dist/nebula-browser-extension.zip manifest.json *.js *.html *.css icons
+	rm -rf dist/chrome && packaging/chrome-extension.sh dist/chrome
+	cd dist/chrome && python3 -m zipfile -c ../nebula-chrome-extension.zip manifest.json *.js *.html *.css icons
 
 demo:
 	docker compose -f examples/demo/docker-compose.yml up -d --build

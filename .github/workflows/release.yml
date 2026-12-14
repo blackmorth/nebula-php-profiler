@@ -56,6 +56,7 @@ jobs:
           grep -q "\"version\": \"${GITHUB_REF_NAME#v}\"" browser/manifest.json || { echo "browser/manifest.json is not at ${GITHUB_REF_NAME#v}"; exit 1; }
           make browser
           mv dist/nebula-browser-extension.zip dist/agent/nebula-browser-extension-${GITHUB_REF_NAME#v}.zip
+          mv dist/nebula-chrome-extension.zip dist/agent/nebula-chrome-extension-${GITHUB_REF_NAME#v}.zip
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: agent

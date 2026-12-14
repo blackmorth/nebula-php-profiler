@@ -58,7 +58,7 @@ func BenchmarkViews(b *testing.B) {
 		"ProfileGrouped":  func() { s.Profile(Selector{GroupLibraries: true}) },
 		"Functions":       func() { s.Functions(Selector{}) },
 		"Recommendations": func() { s.Recommendations(Selector{}) },
-		"Requests":        func() { s.Requests("", 100) },
+		"Requests":        func() { s.Requests(Selector{}, 100) },
 		"Endpoints":       func() { s.Endpoints() },
 	}
 	for name, view := range views {

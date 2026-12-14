@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
 
-const EXT = new URL('../../browser', import.meta.url).pathname;
+const EXT = process.env.EXTENSION;
 const SITE = 'http://127.0.0.1:8095/';
 const AGENT = 'http://127.0.0.1:8094';
 const KEY = process.env.KEY || '';

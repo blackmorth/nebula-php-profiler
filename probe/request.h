@@ -14,6 +14,9 @@ bool nebula_request_wants_profile(void);
 char *nebula_request_parent(void);
 /* The URI the client asked for, or the script path in the CLI. */
 char *nebula_request_label(void);
+/* The site the request is for, when one agent serves several: nebula.site, else the Host header; NULL in the CLI
+ * without nebula.site. */
+char *nebula_request_site(void);
 /* An environment variable of the request (FPM passes them as FastCGI parameters), else of the process, or NULL. */
 char *nebula_request_env(const char *name);
 

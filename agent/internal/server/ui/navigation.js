@@ -29,7 +29,7 @@ export async function loadView() {
   } else if (state.view === 'functions') {
     renderFunctions(await api('api/functions' + suffix));
   } else if (state.view === 'endpoints') {
-    renderEndpoints(await api('api/endpoints'));
+    renderEndpoints((await api('api/endpoints')).filter((e) => !state.site || e.site === state.site));
   } else if (state.view === 'trends') {
     await loadTrends();
   } else if (state.view === 'compare') {

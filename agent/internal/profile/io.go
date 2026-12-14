@@ -42,6 +42,8 @@ type IOGroup struct {
 	Repeated      bool   `json:"repeated"`
 	// loopStack is the PHP code of the run that made the group Repeated, innermost first: it names the loop's work.
 	loopStack []string
+	// loopCall is the call loopStack made out of the application's code, see callOutOf.
+	loopCall call
 }
 
 // IOEvent is one event, with the PHP code that made it.
@@ -149,6 +151,7 @@ func (s *Store) IO(sel Selector) IOReport {
 			if pl.inRequest >= RepeatedAt && !g.Repeated {
 				g.Repeated = true
 				g.loopStack = r.eventStack(e)
+				g.loopCall = callOutOf(g.loopStack, origin)
 			}
 
 			if len(requests) == 1 {

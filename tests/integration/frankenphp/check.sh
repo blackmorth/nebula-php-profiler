@@ -51,6 +51,8 @@ wait_for_clients
 sleep 0.5
 counts=$(api /api/endpoints | php -r '$e = json_decode(stream_get_contents(STDIN), true); $n = array_column($e, "requests", "endpoint"); ksort($n); echo json_encode($n);')
 expect "worker mode: each request is a profile of its own, concurrent ones apart" "$counts" '{"GET \/alpha":6,"GET \/beta":6}'
+sites=$(api /api/status | php -r 'echo implode(",", json_decode(stream_get_contents(STDIN), true)["sites"]);')
+expect "worker mode: the site is the Host of each request" "$sites" 127.0.0.1:8091
 threads=$(api /api/requests | php -r 'echo count(array_unique(array_column(json_decode(stream_get_contents(STDIN), true), "pid"))) > 1 ? "several" : "one";')
 expect "worker mode: requests ran on several PHP threads" "$threads" several
 leak=$(api "/api/functions?endpoint=GET%20/beta" | php -r 'echo json_encode(in_array("pageAlpha", array_column(json_decode(stream_get_contents(STDIN), true), "name")));')

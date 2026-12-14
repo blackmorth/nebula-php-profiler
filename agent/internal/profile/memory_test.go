@@ -39,6 +39,16 @@ func TestAWorkerThatKeepsMemoryLeaks(t *testing.T) {
 	}
 }
 
+func TestDebugModeKeepsMemoryToo(t *testing.T) {
+	s := NewStore(100)
+	workerRequests(s, 7, 20, func(i int) uint64 { return 20<<20 + uint64(i)*256<<10 })
+	s.Apply(&protocol.Sample{RequestID: 7<<32 | 20, Weight: 1, Frames: []string{"{main}", "Symfony\\Component\\HttpKernel\\Debug\\TraceableEventDispatcher::dispatch"}})
+	r := recommendationsOf(s)["worker-memory-leak"]
+	if r.Severity != SeverityLow || !strings.Contains(r.Title, "debug mode: 256 KB") || !strings.Contains(r.Detail, "APP_DEBUG=0") {
+		t.Errorf("debug mode may be all of it: %+v", r)
+	}
+}
+
 func TestACacheWarmingUpIsNoLeak(t *testing.T) {
 	s := NewStore(100)
 	// Fills in the first requests, then steady.

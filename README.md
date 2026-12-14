@@ -247,9 +247,10 @@ Install in Firefox: [`nebula-browser-extension-1.9.3.xpi`](https://github.com/bl
 signed by Mozilla; if Firefox saves it instead of asking to add it, drop the file on a Firefox window. It does not
 update by itself.
 
-In Chromium: unzip the release's `nebula-browser-extension-<version>.zip` (or `make browser`), then
-`chrome://extensions`, developer mode, **Load unpacked** on the folder. The same zip loads in Firefox until it
-restarts, to try a change: `about:debugging` → **This Firefox** → **Load Temporary Add-on**.
+In Chrome, Edge and other Chromium browsers (120 and later): unzip the release's `nebula-chrome-extension-<version>.zip`
+(or `make browser`), then `chrome://extensions`, developer mode, **Load unpacked** on the folder; it stays installed as
+long as the folder does. In Firefox, `nebula-browser-extension-<version>.zip` loads until it restarts, to try a change:
+`about:debugging` → **This Firefox** → **Load Temporary Add-on**.
 
 ### Calls between your services
 
@@ -418,6 +419,7 @@ per `-alert-every` (1h); the agent checks every 30 seconds.
 | `nebula.sample_interval_us` | `1000` | time between samples, in microseconds (minimum 100); 5000–10000 for long workers |
 | `nebula.socket_path` | `/run/nebula/nebula.sock` | socket of the agent (`NEBULA_SOCKET` overrides it) |
 | `nebula.trigger_key` | empty | when set, the header must equal it |
+| `nebula.site` | empty | name of the site, when one agent serves several; empty, the `Host` header of each request. Set it for a site with many host names, or to name command lines |
 | `nebula.sample_rate` | `0` | share of requests profiled without a trigger, from 0 to 1 |
 | `nebula.call_stats` | `0` | exact call counts per function; costs on every call, see below |
 | `nebula.io_events` | `1` | SQL queries, HTTP calls, file reads, PHP errors and exceptions of profiled requests, see [Reading the profile](#reading-the-profile) |
@@ -559,18 +561,18 @@ most of its time elsewhere. Still, keep `call_stats` for development or a dedica
 ## API
 
 Every view of the interface is a JSON endpoint of the agent. Request ids are strings: they exceed the
-integers JavaScript represents exactly.
+integers JavaScript represents exactly. A parameter the API does not know is refused (400) rather than ignored.
 
 | Endpoint | Returns |
 |---|---|
-| `GET /api/status` | version, requests kept, samples, losses |
-| `GET /api/requests?endpoint=&limit=` | latest requests, newest first |
+| `GET /api/status` | version, requests kept, samples, losses, `sites` |
+| `GET /api/requests?endpoint=&site=&limit=` | latest requests, newest first |
 | `GET /api/requests/{id}` | one request |
-| `GET /api/profile?requests=id,id` or `?endpoint=GET /path` | merged call tree (no parameter: all requests) |
+| `GET /api/profile?requests=id,id` or `?endpoint=GET /path`, `&site=host` | merged call tree (no parameter: all requests) |
 | `GET /api/functions?…` | per-function table, same selectors |
-| `GET /api/endpoints` | statistics per endpoint |
+| `GET /api/endpoints` | statistics per endpoint (and `site`) |
 | `GET /api/trends?days=7` | the history: each endpoint over the period and the one before |
-| `GET /api/trends/course?endpoint=…&days=7` | an endpoint hour by hour, and the functions whose self time changed most |
+| `GET /api/trends/course?endpoint=…&site=…&days=7` | an endpoint hour by hour, and the functions whose self time changed most |
 | `GET /api/recommendations?…` | problems found and how to fix them, same selectors; `related` holds those with the same cause, `concerned` the cost in the requests that have the problem when not all do |
 | `GET /api/timeline/{id}?group=1` | samples of one request in time order, with its I/O events |
 | `GET /api/io?…` | queries, HTTP calls and file accesses: totals, groups, and the events of a single request |

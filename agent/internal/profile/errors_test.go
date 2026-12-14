@@ -53,7 +53,7 @@ func TestRequestListCountsErrorsAndMarksAFatalOne(t *testing.T) {
 	s := NewStore(10)
 	errorRequest(s, 1, warning, thrown, protocol.ErrorSite{Kind: protocol.ErrorKindPHP, Type: 1, Count: 1,
 		Message: "Allowed memory size exhausted", File: "/app/a.php", Line: 3})
-	got := s.Requests("", 10)[0]
+	got := s.Requests(Selector{}, 10)[0]
 	if got.Errors != 2 || got.Exceptions != 6 || !got.Fatal {
 		t.Errorf("summary: errors %d, exceptions %d, fatal %v", got.Errors, got.Exceptions, got.Fatal)
 	}

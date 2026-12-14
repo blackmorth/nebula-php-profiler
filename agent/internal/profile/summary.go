@@ -43,15 +43,17 @@ func (s *Store) Status() Status {
 
 // Summary describes a request in lists.
 type Summary struct {
-	ID       string    `json:"id"`
-	PID      uint32    `json:"pid"`
-	SAPI     string    `json:"sapi"`
-	Method   string    `json:"method"`
-	URI      string    `json:"uri"`
-	Endpoint string    `json:"endpoint"`
-	Start    time.Time `json:"start"`
-	Done     bool      `json:"done"`
-	State    string    `json:"state"`
+	ID       string `json:"id"`
+	PID      uint32 `json:"pid"`
+	SAPI     string `json:"sapi"`
+	Method   string `json:"method"`
+	URI      string `json:"uri"`
+	Endpoint string `json:"endpoint"`
+	// Site is the application the request is for, when the probe knows it: nebula.site, else the Host header.
+	Site  string    `json:"site,omitempty"`
+	Start time.Time `json:"start"`
+	Done  bool      `json:"done"`
+	State string    `json:"state"`
 	// ElapsedNs is the measured wall time once done, otherwise the time from start to the last message.
 	ElapsedNs     uint64 `json:"elapsed_ns"`
 	Status        uint16 `json:"status"`
@@ -86,7 +88,7 @@ func summarize(r *Request, now time.Time) Summary {
 	errors, exceptions, fatal := r.errorTotals()
 	return Summary{
 		Errors: errors, Exceptions: exceptions, Fatal: fatal, Parent: r.facts["parent"],
-		ID: FormatID(r.ID), PID: r.PID, SAPI: r.SAPI, Method: r.Method, URI: r.URI, Endpoint: r.Endpoint,
+		ID: FormatID(r.ID), PID: r.PID, SAPI: r.SAPI, Method: r.Method, URI: r.URI, Endpoint: r.Endpoint, Site: r.Site,
 		Start: r.Start, Done: r.Done, State: r.State(now), ElapsedNs: elapsed, Status: r.Status, WallNs: r.WallNs, CPUNs: r.CPUNs,
 		SampledWallNs: r.SampledWallNs(), PeakMemory: r.PeakMemory, StartMemory: r.firstMemory, EndMemory: r.lastMemory, Samples: r.Samples, Dropped: r.Dropped,
 		Functions: len(r.calls), Queries: r.countKind(protocol.KindSQL), HTTPCalls: r.countKind(protocol.KindHTTP),
@@ -104,15 +106,15 @@ func (r *Request) countKind(kind uint8) int {
 	return n
 }
 
-// Requests lists the newest requests first, optionally for one endpoint.
-func (s *Store) Requests(endpoint string, limit int) []Summary {
+// Requests lists the newest requests first, those of the selected endpoint and site.
+func (s *Store) Requests(sel Selector, limit int) []Summary {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := []Summary{}
 	now := s.now()
 	for i := len(s.order) - 1; i >= 0 && (limit <= 0 || len(out) < limit); i-- {
 		r := s.requests[s.order[i]]
-		if endpoint == "" || r.Endpoint == endpoint {
+		if sel.matches(r) {
 			out = append(out, summarize(r, now))
 		}
 	}
@@ -133,6 +135,7 @@ func (s *Store) Request(id uint64) (Summary, bool) {
 // EndpointStats aggregates the finished requests of an endpoint.
 type EndpointStats struct {
 	Endpoint   string `json:"endpoint"`
+	Site       string `json:"site,omitempty"`
 	Requests   int    `json:"requests"`
 	AvgWallNs  uint64 `json:"avg_wall_ns"`
 	P95WallNs  uint64 `json:"p95_wall_ns"`
@@ -173,17 +176,18 @@ func medianOf(values []uint64) uint64 {
 func (s *Store) Endpoints() []EndpointStats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	walls := map[string][]uint64{} // in the order the requests came
-	cpus := map[string]uint64{}
-	peaks := map[string]uint64{}
+	walls := map[siteEndpoint][]uint64{} // in the order the requests came
+	cpus := map[siteEndpoint]uint64{}
+	peaks := map[siteEndpoint]uint64{}
 	for _, id := range s.order {
 		r := s.requests[id]
 		if !r.Done {
 			continue
 		}
-		walls[r.Endpoint] = append(walls[r.Endpoint], r.WallNs)
-		cpus[r.Endpoint] += r.CPUNs
-		peaks[r.Endpoint] = max(peaks[r.Endpoint], r.PeakMemory)
+		ep := siteEndpoint{site: r.Site, endpoint: r.Endpoint}
+		walls[ep] = append(walls[ep], r.WallNs)
+		cpus[ep] += r.CPUNs
+		peaks[ep] = max(peaks[ep], r.PeakMemory)
 	}
 	out := []EndpointStats{}
 	for ep, inOrder := range walls {
@@ -195,7 +199,7 @@ func (s *Store) Endpoints() []EndpointStats {
 		}
 		n := uint64(len(w))
 		out = append(out, EndpointStats{
-			Endpoint: ep, Requests: len(w), AvgWallNs: total / n, P95WallNs: w[(len(w)*95-1)/100],
+			Endpoint: ep.endpoint, Site: ep.site, Requests: len(w), AvgWallNs: total / n, P95WallNs: w[(len(w)*95-1)/100],
 			MaxWallNs: w[len(w)-1], AvgCPUNs: cpus[ep] / n, PeakMemory: peaks[ep],
 			Trend: inOrder[max(0, len(inOrder)-trendLength):], ChangePct: wallChange(inOrder),
 		})
@@ -205,7 +209,7 @@ func (s *Store) Endpoints() []EndpointStats {
 		if ti != tj {
 			return ti > tj
 		}
-		return out[i].Endpoint < out[j].Endpoint
+		return out[i].Endpoint+out[i].Site < out[j].Endpoint+out[j].Site
 	})
 	return out
 }

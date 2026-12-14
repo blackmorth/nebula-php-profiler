@@ -1,6 +1,6 @@
 // Sortable tables: functions and endpoints.
 
-import { $, el, fmtBytes, fmtNs, state, svgEl } from './core.js';
+import { $, el, fmtBytes, fmtNs, siteTag, state, svgEl } from './core.js';
 import { selectScope } from './requests.js';
 import { showView } from './navigation.js';
 
@@ -58,9 +58,9 @@ export function renderEndpoints(rows) {
   const data = rows.map((e) => ({ ...e, total_ns: e.avg_wall_ns * e.requests }));
   $('#ep-table tbody').replaceChildren(...sortRows('ep-table', data, 'total_ns').map((e) => el('tr', {
     class: 'clickable', title: 'Show the requests of this endpoint',
-    onclick: () => { state.endpoint = e.endpoint; $('#endpoint-filter').value = e.endpoint; selectScope({ kind: 'all' }); showView('flame'); },
+    onclick: () => { state.endpoint = e.endpoint; state.site = e.site || state.site; $('#endpoint-filter').value = e.endpoint; selectScope({ kind: 'all' }); showView('flame'); },
   },
-    el('td', { class: 'name' }, e.endpoint),
+    el('td', { class: 'name' }, e.endpoint, ' ', siteTag(e.site)),
     el('td', { class: 'num' }, e.requests),
     el('td', { class: 'num' }, fmtNs(e.total_ns)),
     el('td', { class: 'num' }, fmtNs(e.avg_wall_ns)),

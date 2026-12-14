@@ -123,17 +123,27 @@ func (w *Watcher) Check(now time.Time) []Alert {
 
 func (w *Watcher) regressions() []Alert {
 	var out []Alert
+	several := len(w.store.Sites()) > 1
 	for _, e := range w.store.Endpoints() {
 		if e.ChangePct < w.cfg.SlowerPct {
 			continue
 		}
-		out = append(out, Alert{Kind: "regression", Subject: e.Endpoint,
-			Title: fmt.Sprintf("%s is %d%% slower", e.Endpoint, e.ChangePct),
+		name := endpointName(several, e.Site, e.Endpoint)
+		out = append(out, Alert{Kind: "regression", Subject: name,
+			Title: fmt.Sprintf("%s is %d%% slower", name, e.ChangePct),
 			Detail: fmt.Sprintf("Median wall time of its latest %d requests against the %d before; p95 %s.",
 				e.Requests-e.Requests/2, e.Requests/2, assert.Format("wall", float64(e.P95WallNs))),
 			Link: w.link("#endpoints")})
 	}
 	return out
+}
+
+// endpointName adds the site when the agent serves several.
+func endpointName(severalSites bool, site, endpoint string) string {
+	if !severalSites || site == "" {
+		return endpoint
+	}
+	return endpoint + " of " + site
 }
 
 func (w *Watcher) newFatalErrors() []Alert {
@@ -162,7 +172,8 @@ func (w *Watcher) budgetsExceeded() []Alert {
 	if len(w.cfg.Budgets) == 0 {
 		return nil
 	}
-	recent := w.store.Requests("", 500)
+	recent := w.store.Requests(profile.Selector{}, 500)
+	several := len(w.store.Sites()) > 1
 	seen := make(map[string]bool, len(recent))
 	var out []Alert
 	for _, r := range recent {
@@ -188,8 +199,9 @@ func (w *Watcher) budgetsExceeded() []Alert {
 			if res.Passed {
 				continue
 			}
-			out = append(out, Alert{Kind: "budget", Subject: summary.Endpoint + " " + res.Metric,
-				Title: fmt.Sprintf("%s: %s %s", summary.Endpoint, res.Metric, res.Text),
+			name := endpointName(several, summary.Site, summary.Endpoint)
+			out = append(out, Alert{Kind: "budget", Subject: name + " " + res.Metric,
+				Title: fmt.Sprintf("%s: %s %s", name, res.Metric, res.Text),
 				Detail: fmt.Sprintf("Measured %s on %s %s.", assert.Format(res.Metric, res.Actual), summary.Method,
 					summary.URI),
 				Link: w.link("#flame&request=" + url.QueryEscape(summary.ID))})

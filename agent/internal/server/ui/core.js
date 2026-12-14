@@ -5,6 +5,8 @@ export const $ = (sel) => document.querySelector(sel);
 export const state = {
   requests: [],
   endpoint: '',            // filter of the request list
+  site: '',                // filter by site, when the agent serves several
+  sites: [],
   scope: { kind: 'all' },  // or { kind: 'request', id }
   unfoldHotPath: false,    // set by a link ending in &hot
   view: 'flame',
@@ -13,7 +15,7 @@ export const state = {
   zoom: null,              // flame graph node zoomed in
   expanded: new Set(),     // call tree paths
   sorts: {},
-  trendEndpoint: '',      // endpoint whose course the Trends view shows
+  trendEndpoint: null,    // { endpoint, site } whose course the Trends view shows
   metric: 'wall',          // flame graph and call graph width: wall or memory
   // Fold the frames a library chains internally (call tree and flame graph); kept across visits.
   group: localStorage.getItem('nebula.group') !== '0',
@@ -68,12 +70,22 @@ export async function api(path) {
 
 export function scopeQuery() {
   if (state.scope.kind === 'request') return 'requests=' + encodeURIComponent(state.scope.id);
-  return state.endpoint ? 'endpoint=' + encodeURIComponent(state.endpoint) : '';
+  return new URLSearchParams(Object.entries({ endpoint: state.endpoint, site: state.site }).filter(([, v]) => v)).toString();
+}
+
+// matchesFilters tells whether a request is of the endpoint and site chosen in the menus.
+export function matchesFilters(r) {
+  return (!state.endpoint || r.endpoint === state.endpoint) && (!state.site || r.site === state.site);
+}
+
+// siteTag names the site of a row, when the agent serves several and none is chosen.
+export function siteTag(site) {
+  return site && !state.site && state.sites.length > 1 ? el('span', { class: 'site' }, site) : null;
 }
 
 export function scopeRequestCount() {
   if (state.scope.kind === 'request') return 1;
-  return state.requests.filter((r) => !state.endpoint || r.endpoint === state.endpoint).length;
+  return state.requests.filter(matchesFilters).length;
 }
 
 export function showError(err) {

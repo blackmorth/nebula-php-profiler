@@ -21,7 +21,8 @@ function defaultBaseline(done) {
   const selected = state.scope.kind === 'request' ? done.find((r) => r.id === state.scope.id) : null;
   const endpoint = selected ? selected.endpoint : state.endpoint;
   const others = done.filter((r) => r !== selected);
-  const same = endpoint ? others.filter((r) => r.endpoint === endpoint) : [];
+  const site = selected ? selected.site : state.site;
+  const same = endpoint ? others.filter((r) => r.endpoint === endpoint && (!site || r.site === site)) : [];
   const pool = same.length ? same : others;
   return pool.length ? pool[pool.length - 1].id : '';
 }

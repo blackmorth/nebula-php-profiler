@@ -82,14 +82,14 @@ func TestTheCourseOfAnEndpointNamesTheFunctionsThatGrew(t *testing.T) {
 		Function{Name: "PDO::query", SelfNs: 5e6}, Function{Name: "App\\Cart::total", SelfNs: 21e6})
 	now := monday.Add(24*time.Hour + 23*time.Hour)
 
-	course := h.Course("GET /cart", now, 24*time.Hour)
+	course := h.Course("", "GET /cart", now, 24*time.Hour)
 	if course.StepHours != 1 || len(course.Points) != 24 || course.Points[2].Requests != 1 || course.Points[2].Start != monday.Add(26*time.Hour) {
 		t.Errorf("points: %+v", course.Points)
 	}
 	if course.Functions[0] != (FunctionTrend{Name: "App\\Cart::total", NowNs: 21e6, BeforeNs: 1e6}) {
 		t.Errorf("functions: %+v", course.Functions)
 	}
-	if month := h.Course("GET /cart", now, 30*24*time.Hour); month.StepHours != 5 || len(month.Points) != 144 {
+	if month := h.Course("", "GET /cart", now, 30*24*time.Hour); month.StepHours != 5 || len(month.Points) != 144 {
 		t.Errorf("a month: step %d, %d points", month.StepHours, len(month.Points))
 	}
 }

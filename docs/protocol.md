@@ -123,7 +123,7 @@ Xdebug).
 |---|---|---|
 | request id | u64 | |
 | entries | repeated until the end of the datagram | |
-| · key | string | `php.version`, `opcache` (`on`, `off`, `missing`), `opcache.validate_timestamps`, `opcache.revalidate_freq`, `opcache.jit`, `opcache.jit_buffer_size`, `xdebug.mode`, `APP_ENV`, `APP_DEBUG`, `samples` (`off: opcache.jit` when the probe does not sample), `parent` (the id of the profile that called this request, from its `X-Nebula-Parent` header) |
+| · key | string | `php.version`, `opcache` (`on`, `off`, `missing`), `opcache.validate_timestamps`, `opcache.revalidate_freq`, `opcache.jit`, `opcache.jit_buffer_size`, `xdebug.mode`, `APP_ENV`, `APP_DEBUG`, `samples` (`off: opcache.jit` when the probe does not sample), `parent` (the id of the profile that called this request, from its `X-Nebula-Parent` header), `site` (`nebula.site`, else the request's `Host` header) |
 | · value | string | |
 
 ## 9 · metrics

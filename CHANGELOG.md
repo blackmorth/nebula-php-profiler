@@ -14,15 +14,28 @@
 - Recommendations checked on four more projects (two Symfony sites, Concrete CMS, a library's test suite):
   - the time spent waiting for external commands is counted: `proc_open()` returns at once, the wait is in
     `proc_close()` or Symfony's `Process::wait()`. A test suite spent 9 of its 12 seconds there, unreported;
-  - the cost of a storage check includes its client, not only the HTTP call: a page read "26 ms" for checks that
-    took 150, and lost 143 once they were cached;
+  - the cost of a loop includes the library code around its calls (the ORM that builds objects, the client that signs
+    requests), not only the queries or HTTP calls: a page read "26 ms" for storage checks that took 150, and lost 143
+    once they were cached;
   - a problem that only some of the requests have shows what it costs them ("≈ 150 ms in 10 of 35 requests",
     `concerned` in the API) instead of an average over all of them;
   - loops of writes and slow writes have their own advice (rows written together, one transaction): an index or
     a JOIN does nothing for an `INSERT`;
+  - what happens "on every page" (Composer's autoloader, AssetMapper, the configuration checks) is read in the median
+    request: one cold start made the autoloader read "7.8 ms per request" on pages of 8 ms, where it takes 2;
+  - memory that grows in a worker under Symfony's debug mode says so, at low severity: 50 KB per request on a site that
+    grew by 3 with APP_DEBUG=0;
+  - Doctrine's lazy loading and the query loop it makes are one problem, not two;
   - the origin of a query is found in applications whose namespace is not declared: `Page::populatePage` rather
     than Doctrine's `PDOStatement::execute`;
-  - a few exceptions in a run of several seconds are no longer an "exception loop".
+  - a few exceptions in a run of several seconds are no longer an "exception loop", nor quick file reads a problem.
+- One agent can serve several sites: their requests for the same path are no longer one endpoint, in the endpoints, the
+  trends and the alerts, and a menu picks a site. The probe sends the `Host` header of the request, or `nebula.site`
+  when set (a site with many names, command lines). The trends recorded before the upgrade go to the first site seen
+  on each endpoint. The API has `site` as a filter and a field.
+- Browser extension: a package of its own for Chrome and Edge (`nebula-chrome-extension-<version>.zip`), without the
+  Firefox keys of the manifest that Chrome reports as errors.
+- API: an unknown parameter is refused. `?request=12` for `?requests=12` was ignored and gave the figures of every request.
 
 ## 1.9.3
 

@@ -49,6 +49,16 @@ func TestRequestIDsTravelAsStrings(t *testing.T) {
 	}
 }
 
+func TestAMisspelledParameterIsRefused(t *testing.T) {
+	h := testServer(t)
+	if rec := get(t, h, "/api/io?request="+profile.FormatID(bigID)); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"request"`) {
+		t.Errorf("ignored, it would give the figures of every request: %d %s", rec.Code, rec.Body)
+	}
+	if rec := get(t, h, "/api/io?site=shop.test&endpoint=GET+/cart"); rec.Code != http.StatusOK {
+		t.Errorf("a known one: %d", rec.Code)
+	}
+}
+
 func TestProfileBySelectors(t *testing.T) {
 	h := testServer(t)
 	for _, url := range []string{"/api/profile", "/api/profile?endpoint=GET+/cart", "/api/profile?requests=" + profile.FormatID(bigID)} {

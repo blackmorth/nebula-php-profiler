@@ -14,6 +14,7 @@ ZEND_BEGIN_MODULE_GLOBALS(nebula)
     zend_long  sample_interval_us;
     char      *socket_path;
     char      *trigger_key;
+    char      *site;
     double     sample_rate;
     bool       call_stats;
     bool       io_events;

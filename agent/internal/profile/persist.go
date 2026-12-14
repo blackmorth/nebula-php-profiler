@@ -130,6 +130,7 @@ func fromSaved(s *savedRequest) *Request {
 	if r.facts == nil {
 		r.facts = map[string]string{}
 	}
+	r.Site = siteOf(r.facts)
 	return r
 }
 

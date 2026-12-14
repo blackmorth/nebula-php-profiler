@@ -34,7 +34,8 @@ type Request struct {
 	SAPI       string
 	Method     string
 	URI        string
-	Endpoint   string // method and path, the grouping key
+	Endpoint   string // method and path, the grouping key within Site
+	Site       string // see siteOf
 	Start      time.Time
 	IntervalNs uint64
 
@@ -287,6 +288,7 @@ func (s *Store) applyFacts(m *protocol.Facts) {
 	for _, f := range m.Entries {
 		r.facts[f.Key] = f.Value
 	}
+	r.Site = siteOf(r.facts)
 }
 
 // applyMetrics records the application's counters (type 9 messages), the totals of the request.
@@ -392,8 +394,14 @@ func (s *Store) Reset() {
 type Selector struct {
 	IDs      []uint64
 	Endpoint string
+	Site     string
 	// GroupLibraries folds the frames a library chains internally, in the call tree; see groupLibraries.
 	GroupLibraries bool
+}
+
+// matches tells whether a request is of the endpoint and site selected, when they are.
+func (sel Selector) matches(r *Request) bool {
+	return (sel.Endpoint == "" || r.Endpoint == sel.Endpoint) && (sel.Site == "" || r.Site == sel.Site)
 }
 
 func (s *Store) selected(sel Selector) []*Request {
@@ -408,7 +416,7 @@ func (s *Store) selected(sel Selector) []*Request {
 	}
 	for _, id := range s.order {
 		r := s.requests[id]
-		if sel.Endpoint == "" || r.Endpoint == sel.Endpoint {
+		if sel.matches(r) {
 			out = append(out, r)
 		}
 	}

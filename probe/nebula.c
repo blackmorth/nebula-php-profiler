@@ -51,6 +51,8 @@ PHP_INI_BEGIN()
         socket_path, zend_nebula_globals, nebula_globals)
     STD_PHP_INI_ENTRY("nebula.trigger_key", "", PHP_INI_SYSTEM, OnUpdateString,
         trigger_key, zend_nebula_globals, nebula_globals)
+    STD_PHP_INI_ENTRY("nebula.site", "", PHP_INI_SYSTEM, OnUpdateString,
+        site, zend_nebula_globals, nebula_globals)
     PHP_INI_ENTRY("nebula.sample_rate", "0", PHP_INI_SYSTEM, OnUpdateSampleRate)
     STD_PHP_INI_BOOLEAN("nebula.call_stats", "0", PHP_INI_SYSTEM, OnUpdateBool,
         call_stats, zend_nebula_globals, nebula_globals)
@@ -149,6 +151,11 @@ static void send_facts(bool sampling, const char *parent)
     }
     if (parent) {
         put_fact(&w, "parent", parent);
+    }
+    char *site = nebula_request_site();
+    if (site) {
+        put_fact(&w, "site", site);
+        efree(site);
     }
     if (!zend_get_extension("Zend OPcache")) {
         put_fact(&w, "opcache", "missing");

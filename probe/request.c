@@ -174,6 +174,15 @@ char *nebula_request_label(void)
     return estrdup("");
 }
 
+char *nebula_request_site(void)
+{
+    const char *configured = NEBULA_G(site);
+    if (configured && configured[0]) {
+        return estrdup(configured);
+    }
+    return request_header("Host", "HTTP_HOST");
+}
+
 char *nebula_request_env(const char *name)
 {
     char *value = sapi_module.getenv ? sapi_getenv((char *)name, strlen(name)) : NULL;

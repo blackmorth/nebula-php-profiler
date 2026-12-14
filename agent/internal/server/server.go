@@ -39,7 +39,8 @@ func New(store *profile.Store, history *profile.History, version string) http.Ha
 		writeJSON(w, struct {
 			Version string `json:"version"`
 			profile.Status
-		}{version, store.Status()})
+			Sites []string `json:"sites"`
+		}{version, store.Status(), store.Sites()})
 	})
 
 	mux.HandleFunc("GET /api/requests", func(w http.ResponseWriter, r *http.Request) {
@@ -47,7 +48,7 @@ func New(store *profile.Store, history *profile.History, version string) http.Ha
 		if limit <= 0 {
 			limit = 200
 		}
-		writeJSON(w, store.Requests(r.URL.Query().Get("endpoint"), limit))
+		writeJSON(w, store.Requests(profile.Selector{Endpoint: r.URL.Query().Get("endpoint"), Site: r.URL.Query().Get("site")}, limit))
 	})
 
 	mux.HandleFunc("GET /api/requests/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -78,7 +79,7 @@ func New(store *profile.Store, history *profile.History, version string) http.Ha
 			http.Error(w, "endpoint is required", http.StatusBadRequest)
 			return
 		}
-		writeJSON(w, history.Course(endpoint, time.Now(), trendPeriod(r)))
+		writeJSON(w, history.Course(r.URL.Query().Get("site"), endpoint, time.Now(), trendPeriod(r)))
 	})
 
 	mux.HandleFunc("GET /api/profile", func(w http.ResponseWriter, r *http.Request) {
@@ -160,12 +161,12 @@ func New(store *profile.Store, history *profile.History, version string) http.Ha
 		w.WriteHeader(http.StatusNoContent)
 	})
 
-	return securityHeaders(compressAPI(mux))
+	return securityHeaders(compressAPI(refuseUnknownParameters(mux)))
 }
 
-// selector reads ?requests=id,id or ?endpoint=...; neither selects every request.
+// selector reads ?requests=id,id, or ?endpoint=... and ?site=...; none selects every request.
 func selector(w http.ResponseWriter, r *http.Request) (profile.Selector, bool) {
-	sel := profile.Selector{Endpoint: r.URL.Query().Get("endpoint"), GroupLibraries: r.URL.Query().Get("group") == "1"}
+	sel := profile.Selector{Endpoint: r.URL.Query().Get("endpoint"), Site: r.URL.Query().Get("site"), GroupLibraries: r.URL.Query().Get("group") == "1"}
 	if ids := r.URL.Query().Get("requests"); ids != "" {
 		for _, part := range strings.Split(ids, ",") {
 			id, err := profile.ParseID(strings.TrimSpace(part))
@@ -177,6 +178,25 @@ func selector(w http.ResponseWriter, r *http.Request) (profile.Selector, bool) {
 		}
 	}
 	return sel, true
+}
+
+// apiParameters are the query parameters the API reads, whatever the address.
+var apiParameters = map[string]bool{"requests": true, "endpoint": true, "site": true, "group": true, "days": true, "limit": true}
+
+// refuseUnknownParameters answers 400 to a parameter the API does not know: ignored, "request=12" for "requests=12"
+// gives the figures of every request, which read like those asked for.
+func refuseUnknownParameters(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			for name := range r.URL.Query() {
+				if !apiParameters[name] {
+					http.Error(w, "unknown parameter "+strconv.Quote(name)+": the API reads requests, endpoint, site, group, days and limit", http.StatusBadRequest)
+					return
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

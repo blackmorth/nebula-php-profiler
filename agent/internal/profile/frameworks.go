@@ -169,8 +169,19 @@ func (f *findings) frameworks() {
 			fix = "Fill the cache when deploying, before the first request: " + fix
 		}
 		f.add(Recommendation{ID: rule.id, Severity: severity, Title: title, Detail: detail, Fix: fix,
-			ImpactNs: f.perRequest(spent[i])})
+			ImpactNs: f.perRequest(spent[i]), cause: f.loopThrough(rule)})
 	}
+}
+
+// loopThrough is the costliest query loop made by the functions of a rule: relations loaded one by one are the loop
+// of their queries, not a second problem. Empty without one.
+func (f *findings) loopThrough(rule frameworkRule) string {
+	for _, g := range f.io.Groups {
+		if g.Kind == "sql" && g.Repeated && rule.matches(g.loopStack) {
+			return ioCause(g.Kind, g.Fingerprint)
+		}
+	}
+	return ""
 }
 
 // minRequestsForWarmup: with fewer requests, work done in some of them only cannot be told from chance.

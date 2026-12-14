@@ -93,7 +93,7 @@ func TestStoreEvictsOldestRequests(t *testing.T) {
 	for id := uint64(1); id <= 3; id++ {
 		begin(s, id, "GET", "/")
 	}
-	list := s.Requests("", 0)
+	list := s.Requests(Selector{}, 0)
 	if len(list) != 2 || list[0].ID != "3" || list[1].ID != "2" {
 		t.Errorf("requests after eviction: %+v", list)
 	}
@@ -174,7 +174,7 @@ func TestAReusedIDStartsANewRequest(t *testing.T) {
 	if got.URI != "/new" || got.Done || got.Samples != 0 {
 		t.Errorf("the new request must not inherit the old one: %+v", got)
 	}
-	if n := len(s.Requests("", 0)); n != 1 {
+	if n := len(s.Requests(Selector{}, 0)); n != 1 {
 		t.Errorf("requests listed: %d, want 1", n)
 	}
 }
@@ -209,7 +209,7 @@ func TestACalledRequestNamesItsCaller(t *testing.T) {
 	s.Apply(&protocol.RequestBegin{RequestID: 2, SAPI: "fpm-fcgi", Method: "GET", URI: "/stock", IntervalNs: 1_000_000})
 	s.Apply(&protocol.Facts{RequestID: 2, Entries: []protocol.Fact{{Key: "parent", Value: "7533852034"}}})
 	s.Apply(&protocol.RequestEnd{RequestID: 2, WallNs: 1_000_000})
-	if got := s.Requests("", 10)[0].Parent; got != "7533852034" {
+	if got := s.Requests(Selector{}, 10)[0].Parent; got != "7533852034" {
 		t.Errorf("parent: %q", got)
 	}
 }

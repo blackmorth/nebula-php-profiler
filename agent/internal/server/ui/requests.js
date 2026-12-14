@@ -1,6 +1,6 @@
 // The status line, the request list and the scope: one request or all matching ones.
 
-import { $, api, el, fmtBytes, fmtNs, scopeQuery, scopeRequestCount, showError, state } from './core.js';
+import { $, api, el, fmtBytes, fmtNs, matchesFilters, scopeQuery, scopeRequestCount, showError, siteTag, state } from './core.js';
 import { loadView, writeHash } from './navigation.js';
 import { graph } from './graph.js';
 
@@ -8,8 +8,9 @@ export async function refreshList() {
   const [status, requests] = await Promise.all([api('api/status'), api('api/requests?limit=500')]);
   state.appNamespaces = status.app_namespaces;
   state.requests = requests;
+  state.sites = status.sites;
   // Polled every 2 s: the list (500 rows, and the endpoint menu, open or not) is rebuilt only when it changed.
-  const listSignature = JSON.stringify([{ ...status, uptime_seconds: 0 }, requests, state.scope, state.endpoint]);
+  const listSignature = JSON.stringify([{ ...status, uptime_seconds: 0 }, requests, state.scope, state.endpoint, state.site]);
   if (listSignature !== state.listSignature) {
     state.listSignature = listSignature;
     const s = $('#status');
@@ -19,6 +20,7 @@ export async function refreshList() {
       status.malformed ? el('span', { class: 'warn' }, ` · ${status.malformed} malformed`) : '',
       ` · agent ${status.version}`,
     );
+    renderSiteFilter();
     renderEndpointFilter();
     renderRequests();
     renderScope();
@@ -26,17 +28,26 @@ export async function refreshList() {
     for (const format of ['speedscope', 'pprof', 'collapsed']) $('#export-' + format).href = 'api/' + format + query;
   }
 
-  const visible = requests.filter((r) => state.scope.kind === 'request' ? r.id === state.scope.id : (!state.endpoint || r.endpoint === state.endpoint));
-  const signature = state.scope.kind + state.scope.id + state.endpoint + visible.map((r) => r.id + ':' + r.samples + ':' + r.state).join(',');
+  const visible = requests.filter((r) => state.scope.kind === 'request' ? r.id === state.scope.id : matchesFilters(r));
+  const signature = state.scope.kind + state.scope.id + state.endpoint + state.site + visible.map((r) => r.id + ':' + r.samples + ':' + r.state).join(',');
   if (signature !== state.signature) {
     state.signature = signature;
     await loadView();
   }
 }
 
+function renderSiteFilter() {
+  const select = $('#site-filter');
+  // A single site needs no menu; one whose requests are gone stays listed while it is chosen.
+  const sites = state.site && !state.sites.includes(state.site) ? [...state.sites, state.site] : state.sites;
+  select.hidden = sites.length < 2;
+  select.replaceChildren(el('option', { value: '' }, 'All sites'), ...sites.map((s) => el('option', { value: s }, s)));
+  select.value = state.site;
+}
+
 function renderEndpointFilter() {
   const select = $('#endpoint-filter');
-  const endpoints = [...new Set(state.requests.map((r) => r.endpoint))].sort();
+  const endpoints = [...new Set(state.requests.filter((r) => !state.site || r.site === state.site).map((r) => r.endpoint))].sort();
   const current = select.value;
   select.replaceChildren(el('option', { value: '' }, 'All endpoints'), ...endpoints.map((e) => el('option', { value: e }, e)));
   select.value = endpoints.includes(current) ? current : '';
@@ -44,7 +55,7 @@ function renderEndpointFilter() {
 
 function renderRequests() {
   const list = $('#requests');
-  const rows = state.requests.filter((r) => !state.endpoint || r.endpoint === state.endpoint);
+  const rows = state.requests.filter(matchesFilters);
   $('#no-requests').hidden = state.requests.length > 0;
   $('#scope-all').classList.toggle('selected', state.scope.kind === 'all');
   list.replaceChildren(...rows.map((r) => {
@@ -60,7 +71,7 @@ function renderRequests() {
         r.done
           ? `${time} · ${r.status || r.sapi} · CPU ${fmtNs(r.cpu_ns)} · ${fmtBytes(r.peak_memory)} · ${r.samples} samples`
           : `${time} · ${r.sapi} · thread ${r.pid} · ${r.samples} samples`,
-        r.dropped ? ` · ${r.dropped} lost` : '', ' ', err, ' ', errors, ' ', sub),
+        r.dropped ? ` · ${r.dropped} lost` : '', ' ', siteTag(r.site), ' ', err, ' ', errors, ' ', sub),
     );
     if (state.scope.kind === 'request' && state.scope.id === r.id) li.classList.add('selected');
     return li;
@@ -79,8 +90,8 @@ function renderScope() {
       ...counters(r ? [r] : [], ''));
   } else {
     const n = scopeRequestCount();
-    const selected = state.requests.filter((r) => !state.endpoint || r.endpoint === state.endpoint);
-    scope.replaceChildren(el('strong', {}, state.endpoint || 'All endpoints'), ` · ${n} request${n === 1 ? '' : 's'} merged`,
+    const selected = state.requests.filter(matchesFilters);
+    scope.replaceChildren(el('strong', {}, state.endpoint || 'All endpoints'), state.site ? ` of ${state.site}` : '', ` · ${n} request${n === 1 ? '' : 's'} merged`,
       ...counters(selected, n > 1 ? ' per request' : ''));
   }
 }
