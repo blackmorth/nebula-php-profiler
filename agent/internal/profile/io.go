@@ -40,6 +40,8 @@ type IOGroup struct {
 	MaxPerRequest int    `json:"max_per_request"`
 	Origin        string `json:"origin"` // the application code that ran it most
 	Repeated      bool   `json:"repeated"`
+	// loopStack is the PHP code of the run that made the group Repeated, innermost first: it names the loop's work.
+	loopStack []string
 }
 
 // IOEvent is one event, with the PHP code that made it.
@@ -144,8 +146,9 @@ func (s *Store) IO(sel Selector) IOReport {
 				pl.request, pl.inRequest = stamp, 0
 			}
 			pl.inRequest++
-			if pl.inRequest >= RepeatedAt {
+			if pl.inRequest >= RepeatedAt && !g.Repeated {
 				g.Repeated = true
+				g.loopStack = r.eventStack(e)
 			}
 
 			if len(requests) == 1 {

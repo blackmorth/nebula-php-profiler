@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Recommendations: a loop of calls that ask a remote storage whether files exist is named as such (LiipImagine's
+  thumbnails, Flysystem, the AWS SDK, Laravel's Storage), with the fix of each. On a photo site, the one given for
+  LiipImagine took a page from 70 HTTP calls to none, and from about 125 ms to 30.
 - Browser extension: signed by Mozilla, Firefox installs it for good (`nebula-browser-extension-1.9.3.xpi`, added to
   the 1.9.3 release).
 - Recommendations: a worker warming up is no longer taken for a leak. The first visit of each page loads its classes

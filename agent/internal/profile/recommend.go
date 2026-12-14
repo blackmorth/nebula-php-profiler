@@ -292,9 +292,13 @@ func (f *findings) ioLoops() {
 		if g.MaxPerRequest >= 20 {
 			sev = SeverityHigh
 		}
+		what, fix := loopWhat[g.Kind]+" is run", loopFix[g.Kind]
+		if known, ok := storageCheckIn(g.loopStack); ok && g.Kind == "http" {
+			what, fix = known.what, known.fix
+		}
 		f.add(Recommendation{ID: "loop-" + g.Kind + "-" + strconv.Itoa(loops), Severity: sev,
-			Title:  fmt.Sprintf("%s is run %d times in one request, from %s", loopWhat[g.Kind], g.MaxPerRequest, shortFrame(g.Origin)),
-			Detail: g.Fingerprint, Fix: loopFix[g.Kind], ImpactNs: f.perRequest(g.TotalNs), cause: ioCause(g.Kind, g.Fingerprint)})
+			Title:  fmt.Sprintf("%s %d times in one request, from %s", what, g.MaxPerRequest, shortFrame(g.Origin)),
+			Detail: g.Fingerprint, Fix: fix, ImpactNs: f.perRequest(g.TotalNs), cause: ioCause(g.Kind, g.Fingerprint)})
 	}
 }
 
