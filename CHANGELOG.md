@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.4
 
 - Recommendations: a loop of calls that ask a remote storage whether files exist is named as such (LiipImagine's
   thumbnails, Flysystem, the AWS SDK, Laravel's Storage), with the fix of each. On a photo site, the one given for
