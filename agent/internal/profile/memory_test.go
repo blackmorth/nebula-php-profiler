@@ -28,13 +28,13 @@ func recommendationsOf(s *Store) map[string]Recommendation {
 
 func TestAWorkerThatKeepsMemoryLeaks(t *testing.T) {
 	s := NewStore(100)
-	workerRequests(s, 7, 10, func(i int) uint64 { return 20<<20 + uint64(i)*256<<10 + uint64(i%2)*10<<10 })
+	workerRequests(s, 7, 20, func(i int) uint64 { return 20<<20 + uint64(i)*256<<10 + uint64(i%2)*10<<10 })
 	r, ok := recommendationsOf(s)["worker-memory-leak"]
 	if !ok {
 		t.Fatal("no leak reported")
 	}
 	if r.Severity != SeverityHigh || !strings.HasPrefix(r.Title, "Memory leaks in a worker: 256 KB more per request") ||
-		!strings.Contains(r.Detail, "10 requests of process 7") || !strings.Contains(r.Detail, "Registry::remember (") {
+		!strings.Contains(r.Detail, "Once warmed up, process 7 starts each request with 256 KB more") || !strings.Contains(r.Detail, "Registry::remember (") {
 		t.Errorf("%+v", r)
 	}
 }
@@ -46,10 +46,37 @@ func TestACacheWarmingUpIsNoLeak(t *testing.T) {
 	if r, ok := recommendationsOf(s)["worker-memory-leak"]; ok {
 		t.Errorf("reported: %+v", r)
 	}
+	// Twenty requests over ten pages: each first visit loads classes and templates, the second adds nothing.
+	s = NewStore(100)
+	workerRequests(s, 7, 20, func(i int) uint64 { return 5<<20 + uint64(min(i, 9))*800<<10 })
+	if r, ok := recommendationsOf(s)["worker-memory-leak"]; ok {
+		t.Errorf("pages visited for the first time: %+v", r)
+	}
+	// A few KB per request over a long run.
+	s = NewStore(1000)
+	workerRequests(s, 7, 900, func(i int) uint64 { return 9<<20 + uint64(i)*3<<10 })
+	if r, ok := recommendationsOf(s)["worker-memory-leak"]; ok {
+		t.Errorf("too slow to matter: %+v", r)
+	}
 	s = NewStore(100)
 	workerRequests(s, 8, 4, func(i int) uint64 { return 20<<20 + uint64(i)*1<<20 })
 	if _, ok := recommendationsOf(s)["worker-memory-leak"]; ok {
 		t.Error("judged from too few requests")
+	}
+}
+
+func TestALeakIsSeenAcrossTheRestartOfItsWorker(t *testing.T) {
+	s := NewStore(100)
+	// FrankenPHP starts a worker afresh after a number of requests, in the same process.
+	workerRequests(s, 7, 60, func(i int) uint64 {
+		if i < 12 {
+			return 30<<20 + uint64(i)*256<<10
+		}
+		return 4<<20 + uint64(i-12)*256<<10
+	})
+	r, ok := recommendationsOf(s)["worker-memory-leak"]
+	if !ok || !strings.HasPrefix(r.Title, "Memory leaks in a worker: 256 KB more per request") {
+		t.Errorf("%v %+v", ok, r)
 	}
 }
 

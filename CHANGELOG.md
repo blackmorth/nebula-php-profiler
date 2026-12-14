@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Recommendations: a worker warming up is no longer taken for a leak. The first visit of each page loads its classes
+  and templates for good: twenty requests over ten pages read "311 KB more per request" where the worker then grew by
+  50. The rule now looks at the second half of the requests between two restarts of the worker, and leaves out growth
+  below 8 KB per request.
+
 ## 1.9.3
 
 - Browser extension: Firefox's default policy for Manifest V3 extensions turns `http://` calls into `https://`,

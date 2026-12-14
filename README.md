@@ -479,8 +479,8 @@ nebula run --assert .nebula.yaml --var base=http://127.0.0.1:8000 -n 3 login.htt
   one by one, comparing many entities on flush, or taking a query parameter given without its type (a `DateTimeImmutable`) for an entity and throwing on every query; Eloquent hydrating many models; Laravel without its config or
   route cache; Blade, Twig or the Symfony container compiled during requests; a debug toolbar (Debugbar,
   Telescope, Clockwork, the Symfony profiler) left on. Memory: a worker whose requests each start with more
-  memory than the one before (a leak between jobs, judged from 5 requests of a process), and a request that
-  gains 32 MB or more while it runs. Caches filled at deployment are expected with
+  memory than the one before (a leak between jobs, judged from 10 requests of a process, once warmed up), and a
+  request that gains 32 MB or more while it runs. Caches filled at deployment are expected with
   `APP_ENV=dev` or `local`, and reported as such; a cache filled by the first requests only (after a deployment
   or a worker start) is reported as a warm-up, with how many requests paid for it. Each one says what it costs per request when that can be
   measured, and how to fix it.

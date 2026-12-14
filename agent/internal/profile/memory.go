@@ -13,10 +13,12 @@ import (
 )
 
 const (
-	// A worker is judged from this many requests of one process.
-	minWorkerRequests = 5
-	// leakMinGrowth: below this over the requests seen, the growth is the warm-up of caches, not a leak.
+	// A worker is judged from this many requests of one process, on the second half of them (see settledRequests).
+	minWorkerRequests = 10
+	// leakMinGrowth: below this over the requests judged, the growth may be one cache that filled.
 	leakMinGrowth = 1 << 20
+	// leakMinPerRequest: a slower leak takes more than ten thousand requests to fill the default memory_limit.
+	leakMinPerRequest = 8 << 10
 	// leakMinFit: how well a straight line explains the starting memory of the requests (Pearson's r): a leak
 	// grows with every request, a cache warms up and stops.
 	leakMinFit = 0.8
@@ -44,12 +46,16 @@ func (f *findings) workerMemoryLeak() {
 			continue
 		}
 		slices.SortFunc(requests, func(a, b *Request) int { return a.Start.Compare(b.Start) })
+		requests = settledRequests(requests)
+		if len(requests) < minWorkerRequests/2 {
+			continue
+		}
 		starts := make([]float64, len(requests))
 		for i, r := range requests {
 			starts[i] = float64(r.firstMemory)
 		}
 		slope, fit := lineThrough(starts)
-		if slope*float64(len(starts)-1) < leakMinGrowth || fit < leakMinFit {
+		if slope < leakMinPerRequest || slope*float64(len(starts)-1) < leakMinGrowth || fit < leakMinFit {
 			continue
 		}
 		if slope > worst.perReq {
@@ -63,9 +69,9 @@ func (f *findings) workerMemoryLeak() {
 	if worst.perReq*1000 >= 128<<20 {
 		severity = SeverityHigh // 128 MB every thousand requests: the default memory_limit within hours
 	}
-	detail := fmt.Sprintf("Each of the %d requests of process %d starts with %s more than the one before (from %s to %s).",
-		len(worst.requests), worst.pid, fmtBytes(uint64(worst.perReq)),
-		fmtBytes(worst.requests[0].firstMemory), fmtBytes(worst.requests[len(worst.requests)-1].firstMemory))
+	detail := fmt.Sprintf("Once warmed up, process %d starts each request with %s more than the one before (from %s to %s in %d requests).",
+		worst.pid, fmtBytes(uint64(worst.perReq)),
+		fmtBytes(worst.requests[0].firstMemory), fmtBytes(worst.requests[len(worst.requests)-1].firstMemory), len(worst.requests))
 	if leads := allocators(worst.requests, 3); len(leads) > 0 {
 		detail += " The code that gains the most memory while it runs: " + strings.Join(leads, ", ") + "."
 	}
@@ -76,6 +82,23 @@ func (f *findings) workerMemoryLeak() {
 			"buffer, Doctrine's identity map). Reset it after each request: services implementing ResetInterface (kernel.reset) in " +
 			"Symfony, $entityManager->clear(), Octane's flush list in Laravel. As a safety net, restart workers after a number of " +
 			"requests (max_requests, --limit)."})
+}
+
+// settledRequests keeps the requests of a process, in order, that show a leak rather than a warm-up: the first visit
+// of each page loads its classes and templates for good, which climbs as steadily as a leak. They are the second
+// half of the longest run between two restarts of the worker, seen as its memory falling by half or more.
+func settledRequests(requests []*Request) []*Request {
+	longest, from := requests[:0], 0
+	for i := 1; i <= len(requests); i++ {
+		if i < len(requests) && requests[i].firstMemory > requests[i-1].firstMemory/2 {
+			continue
+		}
+		if i-from > len(longest) {
+			longest = requests[from:i]
+		}
+		from = i
+	}
+	return longest[len(longest)/2:]
 }
 
 // requestMemoryGrowth: a request (an import, a batch, a page that loads a whole table) whose memory climbs as it
