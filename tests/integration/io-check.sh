@@ -31,6 +31,17 @@ expect "HTTP calls carry their status (file_get_contents, curl_exec, curl_multi)
 calls=$(api /api/functions | php -r '$n = array_column(json_decode(stream_get_contents(STDIN), true), "calls", "name"); echo $n["PDOStatement::execute"] ?? 0, " ", $n["curl_multi_add_handle"] ?? 0;')
 expect "the watched functions are counted" "$calls" "8 3"
 
+reset
+NEBULA_PROFILE=1 $php_nebula /src/tests/integration/reused-addresses/main.php
+sleep 0.3
+# The name of a closure depends on the PHP version: its class is enough.
+owners=$(api /api/io | php -r '
+    foreach (json_decode(stream_get_contents(STDIN), true)["events"] as $e) {
+        if ($e["kind"] === "sql") $owners[] = explode("::", $e["stack"][0])[0];
+    }
+    echo implode(", ", $owners);')
+expect "each query is charged to its own closure or file" "$owners" 'App\First, App\Second, include first.php, include second.php'
+
 # Past the 10000 events a profile keeps, the others are dropped, and still counted.
 reset
 NEBULA_PROFILE=1 $php_nebula /src/tests/integration/io-limit.php

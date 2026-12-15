@@ -17,6 +17,15 @@ expect "each job is a profile of its own, grouped by name" "$jobs" '{"\/src\/tes
 inv=$(api "/api/functions?endpoint=job%20ResizeImage" | php -r '$f = json_decode(stream_get_contents(STDIN), true); echo json_encode(in_array("sendInvoice", array_column($f["functions"] ?? $f, "name")));')
 expect "a job's profile holds only its own work" "$inv" false
 
+signal=$(NEBULA_PROFILE=1 $php_nebula -r '
+pcntl_async_signals(true);
+pcntl_signal(SIGUSR1, function () { echo "handler ran, "; });
+pcntl_sigprocmask(SIG_BLOCK, [SIGUSR1]);
+posix_kill(getmypid(), SIGUSR1);
+usleep(20000);
+echo pcntl_sigtimedwait([SIGUSR1], $info, 1) === SIGUSR1 ? "received" : "lost";')
+expect "a signal the script blocks waits for the script" "$signal" received
+
 reset
 NEBULA_PROFILE=1 $php_nebula -r 'nebula_start("job Killed"); while (true) { usleep(1000); }' &
 victim=$!

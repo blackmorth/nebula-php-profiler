@@ -46,7 +46,7 @@ ZEND_TLS pending     open_calls[MAX_OPEN];  /* those below current.open_depth ar
 ZEND_TLS HashTable   transfers;    /* curl handle object id -> pending, between add and remove */
 /* mysqli statement object id -> the SQL it was prepared with: mysqli_stmt has no property that holds it. */
 ZEND_TLS HashTable   statements;
-ZEND_TLS HashTable   frame_ids;    /* zend_function pointer (+1 for the outermost script) -> frame id + 1 */
+ZEND_TLS HashTable   frame_ids;    /* frame_identity, as bytes -> known_frame */
 
 /*
  * Frame names travel once per request in FRAMES messages; events refer to them by id. A FRAMES datagram is
@@ -90,18 +90,61 @@ static void flush_events(void)
     }
 }
 
+/*
+ * What the name of a frame depends on. The address of its zend_function would not do: that of a closure or of an
+ * included file is freed when it ends, and the next one often gets the same address, hence the wrong name. The
+ * string, on the other hand, is kept until the end of the request (see frame_id), so that its address stays its own.
+ */
+typedef struct {
+    zend_string            *name;   /* the function, or the included file; NULL for eval(), one name for all */
+    const zend_class_entry *scope;
+} code_identity;
+
+typedef struct {
+    code_identity code;
+    uintptr_t     outermost;  /* as wide as the pointers: the struct is hashed as bytes and must have no padding */
+} frame_identity;
+
+static code_identity code_of(const zend_function *func)
+{
+    if (func->common.function_name) {
+        return (code_identity){func->common.function_name, func->common.scope};
+    }
+    return (code_identity){func->type == ZEND_USER_FUNCTION ? func->op_array.filename : NULL, NULL};
+}
+
+static bool same_code(code_identity a, code_identity b)
+{
+    return a.name == b.name && a.scope == b.scope;
+}
+
+typedef struct {
+    uint32_t     id;
+    zend_string *name;  /* held, see code_identity */
+} known_frame;
+
+static void known_frame_dtor(zval *zv)
+{
+    known_frame *frame = Z_PTR_P(zv);
+    if (frame->name) {
+        zend_string_release(frame->name);
+    }
+    efree(frame);
+}
+
 static uint32_t frame_id(zend_execute_data *ex)
 {
     bool outermost = nebula_is_outermost(ex);
-    zend_ulong key = (zend_ulong)(uintptr_t)ex->func + (outermost ? 1 : 0);
-    zval *known = zend_hash_index_find(&frame_ids, key);
+    frame_identity key;
+    key.code = code_of(ex->func);
+    key.outermost = outermost;
+    const known_frame *known = zend_hash_str_find_ptr(&frame_ids, (const char *)&key, sizeof(key));
     if (known) {
-        return (uint32_t)Z_LVAL_P(known);
+        return known->id;
     }
     uint32_t id = zend_hash_num_elements(&frame_ids);
-    zval value;
-    ZVAL_LONG(&value, id);
-    zend_hash_index_add_new(&frame_ids, key, &value);
+    known_frame frame = {id, key.code.name ? zend_string_copy(key.code.name) : NULL};
+    zend_hash_str_add_mem(&frame_ids, (const char *)&key, sizeof(key), &frame, sizeof(frame));
 
     char name[NEBULA_MAX_FRAME_NAME];
     size_t len = nebula_frame_name(ex, outermost, name, sizeof(name));
@@ -116,10 +159,10 @@ static uint32_t frame_id(zend_execute_data *ex)
 
 /*
  * The frames of the previous event: the calls of a loop come from the same frames, whose ids are then reused
- * without a hash lookup. A frame is the same when it sits at the same address and runs the same function.
+ * without a hash lookup. A frame is the same when it sits at the same address and runs the same code.
  */
 ZEND_TLS zend_execute_data   *last_frames[MAX_EVENT_FRAMES];
-ZEND_TLS const zend_function *last_functions[MAX_EVENT_FRAMES];
+ZEND_TLS code_identity        last_codes[MAX_EVENT_FRAMES];
 ZEND_TLS uint32_t             last_ids[MAX_EVENT_FRAMES];
 
 /* The PHP code from a frame outwards, innermost first: user functions only, the internal ones are the event. */
@@ -128,12 +171,13 @@ static uint16_t capture_frames(zend_execute_data *from, uint32_t *out)
     uint16_t n = 0;
     for (zend_execute_data *frame = from; frame && n < MAX_EVENT_FRAMES; frame = frame->prev_execute_data) {
         if (frame->func && ZEND_USER_CODE(frame->func->type)) {
-            if (n < current.last_count && last_frames[n] == frame && last_functions[n] == frame->func) {
+            code_identity code = code_of(frame->func);
+            if (n < current.last_count && last_frames[n] == frame && same_code(last_codes[n], code)) {
                 out[n] = last_ids[n];
             } else {
                 out[n] = frame_id(frame);
                 last_frames[n] = frame;
-                last_functions[n] = frame->func;
+                last_codes[n] = code;
                 last_ids[n] = out[n];
             }
             n++;
@@ -485,7 +529,7 @@ void nebula_io_request_start(void)
     current.request_id = nebula_request.id;
     zend_hash_init(&transfers, 8, NULL, transfer_dtor, 0);
     zend_hash_init(&statements, 8, NULL, ZVAL_PTR_DTOR, 0);
-    zend_hash_init(&frame_ids, 64, NULL, NULL, 0);
+    zend_hash_init(&frame_ids, 64, NULL, known_frame_dtor, 0);
     start_frames();
     start_events();
     current.ready = true;

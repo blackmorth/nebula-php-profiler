@@ -33,15 +33,18 @@ func BenchmarkApplySample(b *testing.B) {
 	}
 }
 
-// benchStore holds 200 finished requests of 300 distinct framework-deep stacks each.
+// benchStore holds 200 finished requests of 300 distinct framework-deep stacks each. The frames are of real
+// libraries: the recommendations compare them with the functions of their rules, which made-up names leave at once.
 func benchStore(b *testing.B) *Store {
+	libraries := []string{"Symfony\\Component\\HttpKernel", "Doctrine\\ORM", "Twig", "Symfony\\Bridge\\Doctrine", "Doctrine\\DBAL"}
 	s := NewStore(500)
 	for id := uint64(1); id <= 200; id++ {
-		s.Apply(&protocol.RequestBegin{RequestID: id, Method: "GET", URI: fmt.Sprintf("/page/%d", id%5)})
+		// Without an interval the samples stand for no time, and most recommendations are skipped.
+		s.Apply(&protocol.RequestBegin{RequestID: id, Method: "GET", URI: fmt.Sprintf("/page/%d", id%5), IntervalNs: 1_000_000})
 		for i := 0; i < 300; i++ {
 			frames := []string{"{main}"}
 			for d := 0; d < 40; d++ {
-				frames = append(frames, fmt.Sprintf("Vendor\\Lib%d\\Service::call%d", d, (i>>(d%8))%4))
+				frames = append(frames, fmt.Sprintf("%s\\Service%d::call%d", libraries[d%len(libraries)], d, (i>>(d%8))%4))
 			}
 			frames = append(frames, fmt.Sprintf("App\\Leaf::run%d", i))
 			s.Apply(&protocol.Sample{RequestID: id, Weight: 1, CPUNs: uint64(i) * 1000, Memory: uint64(i) * 64, Frames: frames})

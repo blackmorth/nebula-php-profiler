@@ -25,6 +25,7 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <time.h>
 
@@ -207,6 +208,20 @@ void nebula_sampler_mshutdown(void)
     zend_interrupt_function = previous_interrupt_function;
 }
 
+/*
+ * The timer thread takes no signal (it inherits the mask set here): the kernel would hand it those the PHP thread
+ * blocks, and a script that blocks one to wait for it (pcntl_sigprocmask, then pcntl_sigtimedwait) would see its
+ * handler run at once and the wait fail.
+ */
+static void start_timer_thread(nebula_timer *t)
+{
+    sigset_t all, previous;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &previous);
+    t->started = pthread_create(&t->thread, NULL, timer_main, t) == 0;
+    pthread_sigmask(SIG_SETMASK, &previous, NULL);
+}
+
 void nebula_sampler_start(uint64_t interval_ns, bool interrupts)
 {
     if (!timer) {
@@ -229,7 +244,7 @@ void nebula_sampler_start(uint64_t interval_ns, bool interrupts)
     pthread_cond_signal(&timer->cond);
     pthread_mutex_unlock(&timer->mutex);
     if (!timer->started) {
-        timer->started = pthread_create(&timer->thread, NULL, timer_main, timer) == 0;
+        start_timer_thread(timer);
     }
 }
 

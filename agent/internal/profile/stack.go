@@ -19,6 +19,8 @@ type Stack struct {
 
 	kinds      frameKind // see frameKinds
 	kindsKnown bool
+	rules      uint64 // see frameworkRules
+	rulesKnown bool
 	// grouped are the frames with the libraries folded, for the namespaces of Store.appVersion grouped is of.
 	grouped      []string
 	groupedOfApp uint64

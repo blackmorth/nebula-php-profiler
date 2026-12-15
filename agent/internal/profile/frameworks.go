@@ -127,10 +127,10 @@ func (f *findings) frameworks() {
 	spent := make([]uint64, len(frameworkRules))
 	inRequests := make([]int, len(frameworkRules)) // how many requests went through the rule's functions
 	for _, r := range f.requests {
-		for i, rule := range frameworkRules {
+		for i := range frameworkRules {
 			var inRequest uint64
 			for _, st := range r.stacks {
-				if rule.matches(st.Frames) {
+				if st.frameworkRules()&(1<<i) != 0 {
 					inRequest += st.Ticks * r.IntervalNs
 				}
 			}
@@ -186,6 +186,21 @@ func (f *findings) loopThrough(rule frameworkRule) string {
 
 // minRequestsForWarmup: with fewer requests, work done in some of them only cannot be told from chance.
 const minRequestsForWarmup = 4
+
+// frameworkRules are the rules whose functions the stack goes through, one bit each in the order of the table
+// of the same name. They are worked out once: comparing every frame of every stack with every rule on each view
+// took most of the time of the recommendations.
+func (st *Stack) frameworkRules() uint64 {
+	if !st.rulesKnown {
+		for i, rule := range frameworkRules {
+			if rule.matches(st.Frames) {
+				st.rules |= 1 << i
+			}
+		}
+		st.rulesKnown = true
+	}
+	return st.rules
+}
 
 // matches tells whether a stack goes through one of the rule's functions.
 func (rule frameworkRule) matches(frames []string) bool {

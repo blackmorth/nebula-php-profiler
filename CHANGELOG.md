@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.9.5
+
+- Queries, HTTP calls and errors are charged to the right closure and the right included file. The probe told functions
+  apart by their address, which PHP gives again as soon as a closure or an `include` ends: the query of a second
+  closure could be shown as the first one's.
+- A profiled script receives the signals it blocks. One that blocks a signal and waits for it (`pcntl_sigprocmask()`,
+  then `pcntl_sigtimedwait()`) saw its handler run at once, in the probe's thread, and the wait fail.
+- Recommendations: 5 to 7 times faster on real profiles (45 ms to 7 for 500 requests), the frames being compared with
+  the framework rules once rather than at every view.
+
 ## 1.9.4
 
 - Recommendations: a loop of calls that ask a remote storage whether files exist is named as such (LiipImagine's
